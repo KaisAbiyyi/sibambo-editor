@@ -142,6 +142,8 @@ describe('WP10 / CP10 — every guide example executes against a fresh Editor do
 				if (WRITE_TOOLS.has(example.tool)) {
 					expect(harness.revision(), `${example.name} did not commit`).toBe(before.revision + 1);
 					const totals = reply.result?.findings?.totals;
+					// An edit_model receipt always carries its findings diff; a missing one must fail, not skip the check.
+					if (example.tool === 'edit_model') expect(totals, `${example.name}: edit_model receipt has no findings.totals`).toBeDefined();
 					if (totals) expect(totals.ERROR, `${example.name} receipt reports ERROR findings: ${JSON.stringify(reply.result.findings)}`).toBe(0);
 				} else {
 					expect(harness.revision(), `${example.name} (a read) changed the revision`).toBe(before.revision);
