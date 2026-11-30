@@ -28,7 +28,7 @@ import {
 	type PlanPt2,
 	type PlanSpace
 } from '../agent/plan-types.js';
-import { collectSceneFindings, issuesLine, totalsOf } from './checks.js';
+import { collectSceneFindings, findingLine, findingRow, issuesLine, totalsOf } from './checks.js';
 import {
 	buildSlab,
 	distanceToRings,
@@ -102,7 +102,7 @@ function requireModule(scene: ReadScene, moduleId: string): ReadModule {
 // ── poche helpers ─────────────────────────────────────────────────────────────────────────────────
 
 function cleanRing(raw: readonly Vec2[]): PlanPt2[] {
-	const pts: PlanPt2[] = [];
+	let pts: PlanPt2[] = [];
 	for (const pt of raw) {
 		const qpt: PlanPt2 = p2([pt[0], pt[1]]);
 		const prev = pts.at(-1);
@@ -114,6 +114,32 @@ function cleanRing(raw: readonly Vec2[]): PlanPt2[] {
 		const first = pts[0]!;
 		const last = pts[pts.length - 1]!;
 		if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-6) pts.pop();
+	}
+	// Strip intermediate collinear vertices left by kernel prism splits / T-junctions.
+	let changed = true;
+	while (changed && pts.length > 3) {
+		changed = false;
+		const nextPts: PlanPt2[] = [];
+		const n = pts.length;
+		for (let i = 0; i < n; i++) {
+			const prev = nextPts.at(-1) ?? pts[(i - 1 + n) % n]!;
+			const cur = pts[i]!;
+			const next = pts[(i + 1) % n]!;
+			const ux = cur[0] - prev[0];
+			const uy = cur[1] - prev[1];
+			const vx = next[0] - cur[0];
+			const vy = next[1] - cur[1];
+			const len1 = Math.hypot(ux, uy);
+			const len2 = Math.hypot(vx, vy);
+			const dot = ux * vx + uy * vy;
+			const cross = ux * vy - uy * vx;
+			if (dot > 0 && len1 > 0 && len2 > 0 && Math.abs(cross) <= 1e-7 * len1 * len2) {
+				changed = true;
+				continue;
+			}
+			nextPts.push(cur);
+		}
+		pts = nextPts;
 	}
 	return pts;
 }
@@ -666,12 +692,14 @@ function overallDims(pocheBounds: PlanBounds | null): PlanDim[] {
 
 // ── public builder, summary & deterministic SVG ───────────────────────────────────────────────────
 
-export function buildFloorPlan(
+type BuiltPlan = { plan: FloorPlanJson; placements: OpeningPlacement[] };
+
+function buildFloorPlanInternal(
 	scene: ReadScene,
 	revision: number,
 	args: FloorPlanArgs,
 	kernel: Kernel
-): FloorPlanJson {
+): BuiltPlan {
 	const read = requireModule(scene, args.moduleId);
 	const walls: WallElement[] = [];
 	const slabs: SlabElement[] = [];
@@ -753,20 +781,32 @@ export function buildFloorPlan(
 	const dims = overallDims(pocheBounds);
 
 	return {
-		schema: 'sibambo-plan-v1',
-		moduleId: read.moduleId,
-		revision,
-		cutHeight: args.cutHeight,
-		bounds,
-		poche,
-		lines: allLines,
-		arcs: allArcs,
-		spaces,
-		dims
+		placements,
+		plan: {
+			schema: 'sibambo-plan-v1',
+			moduleId: read.moduleId,
+			revision,
+			cutHeight: args.cutHeight,
+			bounds,
+			poche,
+			lines: allLines,
+			arcs: allArcs,
+			spaces,
+			dims
+		}
 	};
 }
 
-export function formatPlanSummary(scene: ReadScene, plan: FloorPlanJson): string {
+export function buildFloorPlan(
+	scene: ReadScene,
+	revision: number,
+	args: FloorPlanArgs,
+	kernel: Kernel
+): FloorPlanJson {
+	return buildFloorPlanInternal(scene, revision, args, kernel).plan;
+}
+
+export function formatPlanSummary(scene: ReadScene, plan: FloorPlanJson, placements: readonly OpeningPlacement[] = []): string {
 	const read = scene.modules.get(plan.moduleId)!;
 	const name = read.module.name ? ` (${q(read.module.name)})` : '';
 	const walls = read.module.elements.filter((e) => e.kind === 'wall') as unknown as WallElement[];
@@ -779,24 +819,43 @@ export function formatPlanSummary(scene: ReadScene, plan: FloorPlanJson): string
 			? `Walls cut: 0 poche rings${cutAbove ? ' · (cut above walls)' : ''}`
 			: `Walls cut: ${ringCount} poche ${ringCount === 1 ? 'ring' : 'rings'} (${plan.poche.length} ${plan.poche.length === 1 ? 'polygon' : 'polygons'})${dimX && dimY ? ` · overall ${dimX} × ${dimY} m` : ''}`;
 
-	const openingMap = new Map<string, string>();
-	for (const line of plan.lines) {
-		if (line.cls === 'window' || line.cls === 'opening-above' || line.cls === 'opening-below') {
-			openingMap.set(line.ref, line.cls);
-		} else if (line.cls === 'door-leaf') {
-			openingMap.set(line.ref, 'door');
+	const openingLines: string[] = [];
+	if (placements.length > 0) {
+		for (const p of [...placements].sort((a, b) => cmp(a.opening.elementId, b.opening.elementId))) {
+			const op = p.opening;
+			const status =
+				plan.cutHeight <= p.zBottom
+					? 'above cut'
+					: plan.cutHeight >= p.zTop
+						? 'below cut'
+						: op.openingType === 'void'
+							? 'cut void'
+							: 'cut';
+			openingLines.push(
+				`  ${plan.moduleId}:${op.elementId} ${op.openingType} on ${op.hostElementId} along ${fm(op.along)} width ${fm(op.width)} [${fm(p.zBottom)}..${fm(p.zTop)}] (${status})`
+			);
+		}
+	} else {
+		const openingMap = new Map<string, string>();
+		for (const line of plan.lines) {
+			if (line.cls === 'window' || line.cls === 'opening-above' || line.cls === 'opening-below') {
+				openingMap.set(line.ref, line.cls);
+			} else if (line.cls === 'door-leaf') {
+				openingMap.set(line.ref, 'door');
+			}
+		}
+		for (const arc of plan.arcs) openingMap.set(arc.ref, 'door');
+		for (const [id, kind] of [...openingMap.entries()].sort((a, b) => cmp(a[0], b[0]))) {
+			openingLines.push(`  ${id} (${kind})`);
 		}
 	}
-	for (const arc of plan.arcs) openingMap.set(arc.ref, 'door');
-	const openingSummary =
-		openingMap.size === 0
-			? 'Openings: none'
-			: `Openings: ${[...openingMap.entries()].sort((a, b) => cmp(a[0], b[0])).map(([id, kind]) => `${id} (${kind})`).join(', ')}`;
 
-	const spaceSummary =
-		plan.spaces.length === 0
-			? 'Spaces: none'
-			: `Spaces: ${plan.spaces.map((s) => `${q(s.name)} ${s.enclosed ? formatAreaSqm(s.area) : 'unenclosed'}`).join(', ')}`;
+	const evaluatedSpaces = new Map((read.evaluated?.spaces ?? []).map((s) => [s.elementId, s]));
+	const spaceLines = plan.spaces.map((s) => {
+		const ev = evaluatedSpaces.get(s.elementId);
+		const clear = ev?.bbox ? ` clear ${fm(ev.bbox.maxX - ev.bbox.minX)}×${fm(ev.bbox.maxY - ev.bbox.minY)} (bbox)` : '';
+		return `  ${plan.moduleId}:${s.elementId} ${q(s.name)} ${s.enclosed ? formatAreaSqm(s.area) : 'unenclosed'}${clear}`;
+	});
 
 	const freeformCount = plan.lines.filter((l) => l.cls === 'cut-freeform').length;
 	const beyondCount = plan.lines.filter((l) => l.cls === 'beyond').length;
@@ -805,11 +864,12 @@ export function formatPlanSummary(scene: ReadScene, plan: FloorPlanJson): string
 	const out = [
 		`Floor plan · module ${plan.moduleId}${name} · rev ${plan.revision} · cut z = ${fm(plan.cutHeight)}`,
 		wallsLine,
-		spaceSummary,
-		openingSummary,
+		...(spaceLines.length ? ['Spaces:', ...spaceLines] : ['Spaces: none']),
+		...(openingLines.length ? ['Openings:', ...openingLines] : ['Openings: none']),
 		...(beyondCount ? [`Beyond: ${beyondCount} slab ${beyondCount === 1 ? 'edge' : 'edges'}`] : []),
 		...(freeformCount ? [`Freeform cut: ${freeformCount} ${freeformCount === 1 ? 'segment' : 'segments'}`] : []),
-		issuesLine(totalsOf(findings))
+		issuesLine(totalsOf(findings)),
+		...findings.slice(0, 10).map((f) => `  ${findingLine(findingRow(f))}`)
 	];
 	return out.join('\n');
 }
@@ -886,8 +946,8 @@ export function planToSvg(plan: FloorPlanJson): string {
 }
 
 export function getFloorPlan(scene: ReadScene, revision: number, args: FloorPlanArgs, kernel: Kernel): Record<string, unknown> {
-	const plan = buildFloorPlan(scene, revision, args, kernel);
+	const { plan, placements } = buildFloorPlanInternal(scene, revision, args, kernel);
 	if (args.format === 'json') return plan as unknown as Record<string, unknown>;
 	if (args.format === 'svg') return { format: 'svg', svg: planToSvg(plan) };
-	return { format: 'text', text: formatPlanSummary(scene, plan) };
+	return { format: 'text', text: formatPlanSummary(scene, plan, placements) };
 }

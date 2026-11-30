@@ -43,7 +43,14 @@
 	let loading = $state(false);
 	let svgEl = $state<SVGSVGElement | null>(null);
 	let requestToken = 0;
-	const plan = $derived(fetchedPlan ?? initialPlan);
+	const activeModuleId = $derived(selectedModuleId || modules[0]?.id || '');
+	const plan = $derived(
+		fetchedPlan && fetchedPlan.moduleId === activeModuleId
+			? fetchedPlan
+			: initialPlan && (!activeModuleId || initialPlan.moduleId === activeModuleId)
+				? initialPlan
+				: null
+	);
 
 	$effect(() => {
 		if (modules.length === 0) {
@@ -56,8 +63,8 @@
 	});
 
 	$effect(() => {
-		if (!open || !selectedModuleId || revision === null) return;
-		const moduleId = selectedModuleId;
+		if (!open || !activeModuleId || revision === null) return;
+		const moduleId = activeModuleId;
 		const clampedCut = Math.max(MIN_CUT_HEIGHT, Math.min(MAX_CUT_HEIGHT, Number.isFinite(cutHeight) ? cutHeight : 1.2));
 		const token = ++requestToken;
 
@@ -121,7 +128,7 @@
 						{#if modules.length === 0}
 							<option value="">Tidak ada modul</option>
 						{:else}
-							{#each modules as mod (mod.id)}
+							{#each modules as mod, i (i)}
 								<option value={mod.id}>{mod.name ? `${mod.name} (${mod.id})` : mod.id}</option>
 							{/each}
 						{/if}
@@ -177,7 +184,7 @@
 								data-ref={line.ref}
 							/>
 						{/each}
-						{#each plan.poche as item (item.elementId + ':' + item.rings.length)}
+						{#each plan.poche as item, i (i)}
 							{@const d = planPochePathD(item.rings)}
 							{#if d}
 								<path
@@ -202,7 +209,7 @@
 								data-ref={line.ref}
 							/>
 						{/each}
-						{#each plan.arcs as arc (arc.ref)}
+						{#each plan.arcs as arc, i (i)}
 							{@const d = planArcPathD(arc)}
 							{#if d}
 								<path
@@ -222,7 +229,7 @@
 					</g>
 					{#if plan.spaces.length > 0}
 						<g class="spaces">
-							{#each plan.spaces as space (space.elementId)}
+							{#each plan.spaces as space, i (i)}
 								{@const lx = space.label[0]}
 								{@const ly = -space.label[1]}
 								<text
