@@ -9,7 +9,7 @@
  * fresh document, in file order; a block without a dot gets its own fresh document.
  */
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENT_ERROR_CATALOGUE } from '../../src/lib/arch/errors.js';
@@ -27,7 +27,8 @@ const WRITE_TOOLS = new Set(['edit_model', 'model_ops', 'undo']);
 type Example = { topic: string; name: string; group: string; tool: string; args: Record<string, unknown>; save: Record<string, string>; expectError: string | null };
 
 function readTopic(topic: string): string {
-	return readFileSync(join(GUIDE_DIR, `${topic}.md`), 'utf8');
+	// Windows checkouts may convert to CRLF; the guide is measured and parsed as LF text.
+	return readFileSync(join(GUIDE_DIR, `${topic}.md`), 'utf8').replace(/\r\n/g, '\n');
 }
 
 function examplesOf(topic: string): Example[] {
@@ -76,7 +77,7 @@ describe('WP10 / CP10 — guide files', () => {
 	});
 
 	test('sizes: topics ≤ 8 KiB, index ≤ 2 KiB; the index lists every topic and every tool', () => {
-		for (const topic of TOPICS) expect(statSync(join(GUIDE_DIR, `${topic}.md`)).size).toBeLessThanOrEqual(topic === 'index' ? 2048 : 8192);
+		for (const topic of TOPICS) expect(Buffer.byteLength(readTopic(topic), 'utf8')).toBeLessThanOrEqual(topic === 'index' ? 2048 : 8192);
 		const index = readTopic('index');
 		for (const topic of TOPICS.filter((t) => t !== 'index')) expect(index).toContain(`| ${topic} |`);
 		for (const tool of [...GUIDE_TOOLS, 'read_guide']) expect(index).toContain(tool);
