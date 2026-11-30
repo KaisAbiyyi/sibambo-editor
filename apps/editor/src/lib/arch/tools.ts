@@ -1,8 +1,8 @@
 /**
  * SIB-MCP-MODELING-001 v2.3 C5 & WP6 (C10/A12) — agent tool dispatcher used by the authoring worker.
  *
- * Active: `edit_model` and `undo` (WP6), `model_ops` (WP7), perception and checks (WP8). `get_floor_plan` (WP9) is still
- * a placeholder; `read_guide` is answered by the relay.
+ * Active: `edit_model` and `undo` (WP6), `model_ops` (WP7), perception and checks (WP8), and `get_floor_plan` (WP9);
+ * `read_guide` is answered by the relay.
  *
  * Contract enforced by the worker:
  * - a tool never mutates the document, history or sequence; it receives a frozen snapshot;
@@ -26,6 +26,7 @@ import { checkModel, parseCheckArgs } from './checks.js';
 import {
 	describeElement, describeScene, measure, parseElementArgs, parseMeasureArgs, parseRegionArgs, parseSceneArgs, queryRegion
 } from './perception.js';
+import { getFloorPlan, parseFloorPlanArgs } from './plan.js';
 import { assertResultSize } from './read-args.js';
 import { needsKernel, readScene, type ReadScene } from './read-model.js';
 
@@ -60,7 +61,7 @@ export function isAgentWriteTool(tool: AgentToolName): boolean {
 }
 
 /** Parses the arguments of a read tool and returns what to compute once the scene is indexed; `null` for any other tool. */
-function readTool(tool: AgentToolName, raw: Record<string, unknown>, ctx: ToolContext): ((scene: ReadScene) => Record<string, unknown>) | null {
+function readTool(tool: AgentToolName, raw: Record<string, unknown>, ctx: ToolContext): ((scene: ReadScene, kernel: Kernel) => Record<string, unknown>) | null {
 	switch (tool) {
 		case 'describe_scene': {
 			const args = parseSceneArgs(raw);
@@ -82,17 +83,21 @@ function readTool(tool: AgentToolName, raw: Record<string, unknown>, ctx: ToolCo
 			const args = parseCheckArgs(raw);
 			return (scene) => checkModel(scene, ctx.revision, args);
 		}
+		case 'get_floor_plan': {
+			const args = parseFloorPlanArgs(raw);
+			return (scene, kernel) => getFloorPlan(scene, ctx.revision, args, kernel);
+		}
 		default:
 			return null;
 	}
 }
 
-/** Read tools (WP8): arguments are checked before any work; the frozen snapshot is only read (invariant 9). */
-async function runReadTool(compute: (scene: ReadScene) => Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+/** Read tools (WP8–WP9): arguments are checked before any work; the frozen snapshot is only read (invariant 9). */
+async function runReadTool(compute: (scene: ReadScene, kernel: Kernel) => Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
 	try {
 		const kernel = ctx.kernel ?? sharedKernel;
 		if (needsKernel(ctx.graph)) await kernel.init();
-		const result = compute(readScene(ctx.graph, kernel));
+		const result = compute(readScene(ctx.graph, kernel), kernel);
 		assertResultSize(result);
 		return { kind: 'result', toolResult: { ok: true, result } };
 	} catch (error) {

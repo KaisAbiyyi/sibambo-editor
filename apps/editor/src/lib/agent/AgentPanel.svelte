@@ -9,11 +9,13 @@
   import { AgentLink, agentUrlFromDraftUrl, type AgentLinkStatus } from './agent-link';
   import type { AgentHost, AgentHostState } from './agent-host';
 
-  let { open, host, hostState, revision, onClose, onAvailable }: {
+  let { open, host, hostState, revision, canOpenPlan = false, onOpenPlan, onClose, onAvailable }: {
     open: boolean;
     host: AgentHost<any>;
     hostState: AgentHostState;
     revision: number | null;
+    canOpenPlan?: boolean;
+    onOpenPlan?: () => void;
     onClose: () => void;
     onAvailable?: (available: boolean) => void;
   } = $props();
@@ -114,6 +116,9 @@
           <button type="button" disabled={busy} onclick={() => void connect()}>Hubungkan agent</button>
         {/if}
         <button type="button" aria-pressed={hostState.paused} onclick={() => host.setPaused(!hostState.paused)}>{hostState.paused ? 'Lanjutkan agent' : 'Jeda agent'}</button>
+        {#if onOpenPlan}
+          <button type="button" disabled={!canOpenPlan} onclick={onOpenPlan}>Denah</button>
+        {/if}
       </div>
       <p>{hostState.paused ? 'Agent dijeda: penulisan ditolak, pembacaan tetap boleh.' : 'Agent boleh menulis ke dokumen authoring yang terbuka.'}</p>
       <p>Writer aktif: <strong>{hostState.writer ?? 'tidak ada'}</strong></p>

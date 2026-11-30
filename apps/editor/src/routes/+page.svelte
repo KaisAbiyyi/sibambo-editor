@@ -3,13 +3,15 @@
 	import ModelingPanel from '$lib/authoring/ModelingPanel.svelte';
 	import McpPanel from '$lib/mcp/McpPanel.svelte';
 	import AgentPanel from '$lib/agent/AgentPanel.svelte';
+	import FloorPlanPanel from '$lib/agent/FloorPlanPanel.svelte';
+	import type { FloorPlanJson, FloorPlanModuleOption } from '$lib/agent/plan-types';
 	import { AgentHost, type AgentHostState, type AgentAcceptOutcome as AuthoringApplyOutcome } from '$lib/agent/agent-host';
 	import { DraftClient } from '$lib/mcp/draft-client';
 	import { DraftScene } from '$lib/mcp/draft-scene';
 	import type { DraftState, DraftStatus } from '$lib/mcp/draft-protocol';
 	import type { McpSessionView } from '$lib/mcp/connection';
 	import { ModelingController, type ModelingMode, type ModelingState } from '$lib/authoring/model-tools';
-	import { contextGraph } from '$lib/authoring/model';
+	import { contextGraph, modelMetadata } from '$lib/authoring/model';
 	import '$lib/ui/sibambo.css';
 	import '$lib/ui/editor-workspace.css';
 	import type { AdaptedBomcResult } from '@sibambo/e4-import';
@@ -115,7 +117,35 @@
 	// SIB-MCP-MODELING-001 C15: agent calls run against the open authoring document through the
 	// same client, history and acceptAuthoringResult path as owner commands.
 	let agentOpen = $state(false);
+	let floorPlanOpen = $state(false);
 	let agentAvailable = $state(false);
+	const floorPlanModules = $derived.by((): FloorPlanModuleOption[] => {
+		if (mode !== 'authoring' || !authoringCheckpoint) return [];
+		const modules = modelMetadata(authoringCheckpoint.snapshot.graph).arch?.modules ?? [];
+		return modules.map((entry) => ({ id: entry.module.moduleId, name: entry.module.name }));
+	});
+	async function requestFloorPlan(moduleId: string, cutHeight: number): Promise<FloorPlanJson> {
+		if (mode !== 'authoring' || !authoringClient || !authoringCheckpoint) {
+			throw new Error('Buka model authoring terlebih dahulu.');
+		}
+		const response = await authoringClient.agent(
+			{
+				tool: 'get_floor_plan',
+				args: { moduleId, cutHeight, format: 'json' },
+				slot: 'denah',
+				context: {
+					mode: 'authoring',
+					path: [...modelingState.path],
+					selection: []
+				}
+			},
+			null
+		);
+		if (!response.toolResult.ok) {
+			throw new Error(response.toolResult.error.message);
+		}
+		return response.toolResult.result as FloorPlanJson;
+	}
 	let agentHostState = $state.raw<AgentHostState | null>(null);
 	const agentHost = new AgentHost<AuthoringClient>({
 		getClient: () => authoringClient,
@@ -1530,7 +1560,7 @@
 	onDestroy(() => {
 		cancelPendingDraft?.(); pendingDraftClient?.dispose(); draftClient?.dispose();
 		mcpOpen = false;
-		agentOpen = false; agentHost.dispose();
+		agentOpen = false; floorPlanOpen = false; agentHost.dispose();
 		modeling.dispose();
 			generation += 1; evidenceGeneration += 1; controller?.abort(); saveController?.abort();
 			unsubscribeAuthoringRecovery?.(); unsubscribeAuthoringRecovery = null;
@@ -1637,6 +1667,7 @@
 			<div class="menu-popover">
 				<button type="button" onclick={() => { mcpOpen = true; }} aria-haspopup="dialog" aria-expanded={mcpOpen}>MCP Extension…</button>
 				{#if agentAvailable}<button type="button" onclick={() => { agentOpen = true; }} aria-haspopup="dialog" aria-expanded={agentOpen}>Agent…</button>{/if}
+				{#if mode === 'authoring' && floorPlanModules.length > 0}<button type="button" onclick={() => { floorPlanOpen = !floorPlanOpen; }} aria-expanded={floorPlanOpen}>Denah</button>{/if}
 			<button type="button" onclick={(event) => openBuilderPreviewPicker(event.currentTarget)} disabled={busy || saveBusy || authoringOperationBusy || !clientReady || !!pendingTransition}>Preview Builder Artifact…</button>
 				<span class="menu-status">Local BOMC 1.2 handoff. Builder owns construction; Editor provides read-only preview and inspection.</span>
 			</div>
@@ -1648,6 +1679,8 @@
 		onClose={() => { mcpOpen = false; }} />
 	<AgentPanel open={agentOpen} host={agentHost} hostState={agentHostState ?? agentHost.state}
 		revision={mode === 'authoring' ? authoringCheckpoint?.snapshot.revision ?? null : null}
+		canOpenPlan={mode === 'authoring' && floorPlanModules.length > 0}
+		onOpenPlan={() => { floorPlanOpen = true; agentOpen = false; }}
 		onAvailable={(value) => { agentAvailable = value; }} onClose={() => { agentOpen = false; }} />
 	{#if mode === 'builder-draft' && draftStatus}
 		<section class="draft-live-status" aria-label="Draft live" data-project-id={draftState?.projectId} data-revision={draftStatus.revision} data-rendered-revision={draftStatus.renderedRevision} data-module-count={draftState?.modules.length ?? 0}>
@@ -1722,6 +1755,13 @@
 			<div class="viewport" bind:this={viewportHost} aria-label="3D viewport"></div>
 			{#if mode==='authoring'&&authoringCheckpoint}
 				<ModelingPanel controller={modeling} view={modelingState} graph={authoringCheckpoint?.snapshot.graph??null} disabled={!canAuthor()} onMode={setModelingMode} onError={message=>{editorNotice=message;}} onRectangle={(width,depth)=>authoringTools?.setRectangleDimensions(width,depth)}/>
+				<FloorPlanPanel
+					open={mode === 'authoring' && floorPlanOpen}
+					modules={floorPlanModules}
+					revision={authoringCheckpoint?.snapshot.revision ?? null}
+					requestPlan={requestFloorPlan}
+					onClose={() => { floorPlanOpen = false; }}
+				/>
 			{/if}
 			{#if !hasModel && !busy}
 				<div class="empty-workspace">
