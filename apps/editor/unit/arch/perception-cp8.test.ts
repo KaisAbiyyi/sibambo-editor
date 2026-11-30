@@ -510,9 +510,10 @@ describe('reads never mutate (invariant 9) and survive Save → reopen (invarian
 		expect((await reopened.send('OPEN', { data: { ownedBuffer: saved.ownedBuffer } })).kind).toBe('authoring');
 		expect(await texts(reopened)).toEqual(before);
 	});
-	test('tool surface: the five read tools are live, get_floor_plan stays a placeholder, nothing else appeared', async () => {
+	test('tool surface: the six read tools are live, read_guide stays a placeholder in the worker, nothing else appeared', async () => {
 		const harness = await newDocument();
-		expect((await harness.fails('get_floor_plan', { moduleId: 'a/b' })).code).toBe('NOT_IMPLEMENTED');
+		expect((await harness.fails('read_guide', {})).code).toBe('NOT_IMPLEMENTED');
+		expect((await harness.fails('get_floor_plan', { moduleId: 'a/b' })).code).toBe('NOT_FOUND');
 		for (const tool of ['describe_scene', 'check_model']) expect((await harness.call(tool)).ok).toBe(true);
 	});
 	test('an oversized request is refused before any work', async () => {
