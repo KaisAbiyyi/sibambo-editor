@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Historical v1.6 harness, not a v2.x gate.
 // LF-11e: server restart while a viewer tab holds a live draft. Expected (L10): the tab keeps its last good frame, shows the
 // explicit "Epoch server berubah" message, and the new server starts with an EMPTY new-epoch draft (nothing is claimed restored).
 //   node tooling/local-demo/restart-check.mjs --python <python.exe> [--run-root <dir>] [--out <dir>]
