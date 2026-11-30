@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Historical v1.6 harness, not a v2.x gate.
 // LOCAL-FUNCTIONAL acceptance (master v1.6, rows LF-4…LF-12) with REAL Claude Code and Codex against a RUNNING launcher.
 // The viewer is a real headless Chromium (visible page, real WebGL pixels) so presence/ACK rules apply exactly as for a human.
 // Every row is recorded PASS/FAIL with metadata only (no model payload, no owner text in logs beyond the fixed test sentence).

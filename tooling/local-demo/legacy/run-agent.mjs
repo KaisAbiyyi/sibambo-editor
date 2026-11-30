@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Historical v1.6 harness, not a v2.x gate.
 // Runs a REAL Claude Code or Codex against the local demo's canonical actor and writes a METADATA-ONLY receipt.
 // Raw model output, tool payloads, owner request text, guide and tokens stay in memory and are never logged or saved.
 //   node tooling/local-demo/run-agent.mjs <claude|codex> <probe|build|verify|revise-inbox|opening|contention> --run-root <dir> [--out <dir>]

@@ -1,49 +1,96 @@
-# Demo lokal Sibambo: MCP + live viewer (tanpa Auth0)
+# Demo Lokal Sibambo: Add-On MCP + Live Editor
 
-Master plan **SIB-TWO-PHASE-001 v1.6**. Satu perintah menjalankan service canonical (Builder), Editor, dan konfigurasi MCP untuk **Claude Code** dan **Codex**. Hanya loopback (`127.0.0.1`/`localhost`): tanpa Auth0, tunnel, hosting, atau sertifikat.
+Dokumen panduan owner untuk pengujian bebas **SIB-MCP-MODELING-001** (Claude Code & Codex terhubung langsung ke dokumen Editor yang sedang Anda buka).
 
-> **Batas yang jujur.** Service, actor, viewer, dan jembatan MCP berjalan lokal. *Inferensi model* Claude/Codex tetap memakai akun cloud masing-masing (butuh internet). Ini bukan klaim air-gapped. Mode ini **bukan** konfigurasi remote/produksi dan tidak menggantikan uji keamanan yang ditunda (OAuth/PKCE, tenant, pentest).
+> **Batas yang jujur.** Service relay, jembatan MCP, dan Editor berjalan lokal pada alamat loopback (`127.0.0.1` / `localhost`). *Inferensi model* Claude/Codex tetap menggunakan akun cloud Anda (membutuhkan internet). Mode ini **bukan** konfigurasi produksi/remote dan seluruh data lokal wajib disimpan di drive **D:** (launcher dan `sessions.mjs` menolak path di `C:`).
 
-## Prasyarat
+---
 
-- Windows, Node >= 22, Bun, `claude` dan `codex` sudah login ke akun masing-masing.
-- Checkout `sibambo-bomc-builder` di samping repo ini, dan Python dengan dependensi `service/requirements.lock`.
-- Semua keluaran (temp, log, receipt) ditulis di **D:**; peluncur menolak path di C:.
+## 1. Prasyarat
 
-## Jalankan
+- Windows dengan Node `>= 22`, Bun, serta CLI `claude` dan/atau `codex` sudah login.
+- Checkout `sibambo-bomc-builder` sejajar dengan repo ini dan environment Python `builder-v2` (default otomatis di Windows bila ada: `D:\projects\sibambo\outputs\venvs\builder-v2\Scripts\python.exe`, atau gunakan `--python <path>` / env `SIBAMBO_PYTHON`).
+- Jalankan `node tooling/local-demo/launch.mjs --help` untuk melihat seluruh opsi CLI.
 
-```powershell
-node tooling/local-demo/launch.mjs --python D:\path\ke\venv\Scripts\python.exe
-```
+---
 
-Pertama kali Editor dibangun dalam mode demo lokal (beberapa puluh detik). Akhirnya tercetak `LOCAL DEMO READY`. `Ctrl+C` menghentikan semuanya dan menghapus konfigurasi agent serta rahasia jembatan.
+## 2. Memulai Layanan & Membuka Editor
 
-Jika port 8765/5175 dipakai proses lain, peluncur berhenti tanpa menyentuhnya dan menyebut PID pemiliknya. `--replace-task-owned` hanya menghentikan proses yang tercatat peluncur ini.
-
-## Langkah owner (manual, dilakukan Kais)
-
-1. Buka `http://localhost:5175` → **Extensions → MCP Extension…** → **Masuk (demo lokal)**. Panel menampilkan banner *MODE DEMO LOKAL*.
-2. Proyek `local-demo` sudah terbuka dan kedua agent sudah diberi izin read+write. Tekan **Hubungkan draft live**. Harapan: "Viewer utama · revisi 0 / tergambar 0".
-3. Jalankan agent (di terminal lain), mis.:
-   ```powershell
-   node tooling/local-demo/run-agent.mjs claude build
-   node tooling/local-demo/run-agent.mjs codex verify
-   ```
-   Kasus: `probe`, `build`, `verify`, `revise-inbox`, `opening`, `contention`. Setiap run menulis receipt metadata-saja ke `D:\projects\sibambo\outputs\2026-11-14-local-mcp-live-viewer\`.
-4. Harapan di Editor: satu ruangan muncul, "Revisi diterima = Revisi tergambar", tidak ada dinding ganda.
-5. Kirim **Minta revisi ke agent** (pilih/ketik ID modul `room/demo/main-room`), lalu `run-agent.mjs codex revise-inbox`. Harapan: status permintaan `open` → `read` → **addressed hanya setelah ruangan tergambar ulang**.
-6. Penilaian visual proporsi ruangan/bukaan adalah keputusan Anda (agent tidak mengklaim lulus).
-7. Putuskan jaringan fisik saat tab terbuka lalu sambungkan lagi: harapan status jeda lalu pulih tanpa dinding ganda (tidak diotomatisasi). Tutup tab saat draft hidup: harapan peringatan; **Batal** mempertahankan model.
-
-Tab harus **terlihat** (bukan tersembunyi) agar viewer dianggap aktif; tanpa viewer aktif agent menerima `NO_ACTIVE_VIEWER` dan harus berhenti.
-
-## Uji otomatis nyata
+Dari root repo `sibambo-editor`:
 
 ```powershell
-node tooling/local-demo/live-acceptance.mjs      # Chromium headless nyata + Claude Code & Codex asli
-node tooling/local-demo/restart-check.mjs --python D:\...\python.exe   # restart server: epoch baru, frame terakhir bertahan
+node tooling/local-demo/launch.mjs
 ```
 
-## Apa yang tidak dilakukan
+Atau tentukan interpreter Python / direktori khusus:
 
-Tidak ada Save/reopen (SE-07), restore draft setelah restart (SE-08), atap/tangga/IR baru, ekspor, atau persistensi draft. Draft hilang bila server dihentikan; tab lama menampilkan "Epoch server berubah" dan mempertahankan frame terakhir.
+```powershell
+node tooling/local-demo/launch.mjs --python D:\projects\sibambo\outputs\venvs\builder-v2\Scripts\python.exe --clients claude-code,codex
+```
+
+Ketika siap, terminal menampilkan **`LOCAL DEMO READY`**, URL Editor (`http://localhost:5175`), direktori playground (`D:\projects\sibambo\playground`), dan lokasi rekaman sesi.
+
+---
+
+## 3. Membuat / Membuka Model & **Hubungkan agent**
+
+1. Buka `http://localhost:5175` di browser.
+2. Buat model baru (**New**) atau buka file `.bomc` yang ingin dikerjakan dalam mode authoring.
+3. Buka menu **Extensions → Agent…**:
+   - Pertama kali: tekan **Masuk (demo lokal)** (login loopback tanpa Auth0).
+   - Tekan **Hubungkan agent** sampai status **Relay: connected**.
+   - Kontrol owner selalu tersedia:
+     - **Jeda agent / Lanjutkan agent**: menolak sementara tool tulis agent (tool baca tetap diizinkan).
+     - **Aktivitas (50 terakhir)**: log real-time setiap panggilan tool, durasi, serta hasilnya.
+     - **Denah**: membuka panel Denah 2D interaktif (bisa dipakai kapan saja, bahkan tanpa agent terhubung), memilih modul, mengubah tinggi potong (`0.10–3.00 m`), dan menekan **Unduh SVG**.
+4. **Penyimpanan dokumen adalah hak owner**: agent tidak memiliki tool `save`/`export` — simpan `.bomc` Anda sendiri melalui tombol **Save**. Anda juga selalu bisa menekan **Ctrl+Z** / Push/Pull di Editor.
+
+---
+
+## 4. Registrasi Agent (Sekali Pakai, Tanpa Rahasia)
+
+Launcher membuat file konfigurasi stabil dan bebas rahasia di `D:\projects\sibambo\playground\`:
+
+- **Claude Code:**
+  ```powershell
+  cd D:\projects\sibambo\playground
+  claude
+  ```
+  Pada pemakaian pertama di folder tersebut, setujui prompt **project MCP server `sibambo`** ketika ditanyakan Claude Code. Anda bebas memilih model apa saja via `/model`. (Launcher juga mencetak perintah opsional `claude mcp add --scope user ...` bila Anda ingin mendaftarkan secara global, tanpa mengubah config global secara otomatis.)
+
+- **Codex:**
+  Salin isi `D:\projects\sibambo\playground\codex-mcp.toml.txt` ke konfigurasi Codex MCP Anda (`slot = "codex"`).
+
+> **Catatan `CLAUDE.md` / `AGENTS.md`:** Playground sengaja **tidak** berisi file prompt `CLAUDE.md` atau `AGENTS.md`. Jika ada di playground, launcher menampilkan peringatan dan **tidak menghapusnya**; sebaiknya pindahkan/hapus agar agent belajar penuh dari MCP `read_guide()`.
+
+---
+
+## 5. Free Testing, Rekaman Sesi & Pelaporan
+
+- **Free testing:** Di terminal Claude Code / Codex, beri instruksi bebas (mis. *"bangun rumah 1 lantai ukuran 6x8m dengan teras, ruang tamu, 2 kamar tidur, lalu periksa hasilnya dengan check_model dan get_floor_plan"*).
+- **Lokasi rekaman otomatis:** Semua panggilan tool dicatat ke `D:\projects\sibambo\outputs\mcp-sessions\<YYYY-MM-DD>\<slot>-<HHMMSS>-<session8>.jsonl` (tanpa token/secret; nonaktifkan sementara dengan `--no-record`).
+- **Melihat & melaporkan sesi:**
+  ```powershell
+  node tooling/local-demo/sessions.mjs list
+  node tooling/local-demo/sessions.mjs show <session8>
+  node tooling/local-demo/sessions.mjs export <session8> --out D:\projects\sibambo\outputs\laporan-sesi.jsonl
+  ```
+  Kirimkan ID `<session8>` atau file hasil `export` (hanya mengizinkan tujuan di `D:`) ketika melaporkan temuan.
+
+Menghentikan launcher (`Ctrl+C`) akan mematikan service/Editor dan menghapus file rahasia sementara (`private/bridge-*.json`), namun **tetap menyimpan** konfigurasi playground di `D:\projects\sibambo\playground\` serta log sesi di `outputs\mcp-sessions\`.
+
+---
+
+## 6. Troubleshooting
+
+| Gejala / Kode | Arti & Tindakan |
+|---|---|
+| `SERVICE_OFFLINE` | Service relay lokal belum berjalan; jalankan `node tooling/local-demo/launch.mjs`. |
+| `EDITOR_OFFLINE` | Belum ada tab Editor yang menekan **Hubungkan agent**; buka Editor dan hubungkan ulang. |
+| `NO_EDITABLE_DOCUMENT` | Editor masih kosong atau dalam mode viewer-only; buat model baru (**New**) atau buka `.bomc` authoring. |
+| `PAUSED_BY_OWNER` | Anda sedang menekan **Jeda agent** di panel Agent; klik **Lanjutkan agent** jika ingin mengizinkan edit lagi. |
+| `MODULE_DETACHED` | Anda mengubah mesh di dalam grup terkelola secara manual; tekan Undo pada edit tersebut bila ingin agent mengedit modul arsitektur itu lagi, atau biarkan sebagai freeform. |
+| Port `8765` atau `5175` sibuk | Tutup proses lama, atau pakai `--replace-task-owned` bila berasal dari launcher sebelumnya. |
+| Peringatan `CLAUDE.md` / `AGENTS.md` | Hapus atau pindahkan file tersebut dari `D:\projects\sibambo\playground` supaya perilaku agent murni dipandu oleh `read_guide()`. |
+
+*(Skrip lama v1.6 dipindahkan ke `tooling/local-demo/legacy/` sebagai arsip historis dan bukan gate v2.x.)*
