@@ -3,7 +3,7 @@
 // local relay service, the Editor, per-slot loopback bridges, and secret-free playground registrations.
 //   node tooling/local-demo/launch.mjs [--run-root D:\...] [--playground D:\...] [--record-root D:\...]
 //                                      [--python <python.exe>] [--builder <repo>] [--project local-demo]
-//                                      [--clients claude-code,codex,other] [--no-record]
+//                                      [--clients claude-code,codex,other] [--no-record] [--allow-any-drive]
 //                                      [--rebuild] [--no-build] [--replace-task-owned] [--help]
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -12,8 +12,10 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  allowAnyDrive,
   assertNotCDrive,
   cleanupDiscoveryOnStop,
+  defaultLocalDemoPaths,
   DEFAULT_PLAYGROUND_WIN,
   DEFAULT_PYTHON_WIN,
   DEFAULT_RECORD_ROOT_WIN,
@@ -33,9 +35,11 @@ Penggunaan:
 Opsi:
   --python <path>        Path python.exe (default di Windows jika ada: ${DEFAULT_PYTHON_WIN}, atau env SIBAMBO_PYTHON)
   --builder <dir>        Path checkout sibambo-bomc-builder (default: ../sibambo-bomc-builder)
-  --run-root <dir>       Direktori state/rahasia loopback (default Win: ${DEFAULT_RUN_ROOT_WIN}; dilarang C:)
-  --playground <dir>     Direktori kerja agent & registrasi MCP bebas-rahasia (default Win: ${DEFAULT_PLAYGROUND_WIN}; dilarang C:)
-  --record-root <dir>    Direktori rekaman JSONL (default Win: ${DEFAULT_RECORD_ROOT_WIN}; dilarang C:)
+  --run-root <dir>       Direktori state/rahasia loopback (default Win: ${DEFAULT_RUN_ROOT_WIN}; dilarang C: kecuali --allow-any-drive)
+  --playground <dir>     Direktori kerja agent & registrasi MCP bebas-rahasia (default Win: ${DEFAULT_PLAYGROUND_WIN}; dilarang C: kecuali --allow-any-drive)
+  --record-root <dir>    Direktori rekaman JSONL (default Win: ${DEFAULT_RECORD_ROOT_WIN}; dilarang C: kecuali --allow-any-drive)
+  --allow-any-drive      Izinkan drive mana pun (aturan D: hanya untuk mesin owner; sama dengan env SIBAMBO_ALLOW_ANY_DRIVE=1)
+                         Flag ini tidak memerlukan nilai.
   --no-record            Nonaktifkan perekaman sesi ke disk
   --clients <list>       Slot client aktif dipisah koma (default: claude-code,codex,other)
   --project <id>         ID proyek demo (default: local-demo)
@@ -86,18 +90,13 @@ try {
 }
 
 const noRecord = flag('no-record');
-const rawRunRoot = opt(
-  'run-root',
-  process.platform === 'win32' ? DEFAULT_RUN_ROOT_WIN : path.join(editorRoot, '.local-demo-run')
-);
-const rawPlayground = opt(
-  'playground',
-  process.platform === 'win32' ? DEFAULT_PLAYGROUND_WIN : path.join(editorRoot, '.local-demo-playground')
-);
-const rawRecordRoot = opt(
-  'record-root',
-  process.platform === 'win32' ? DEFAULT_RECORD_ROOT_WIN : path.join(editorRoot, '.local-demo-sessions')
-);
+const allowAnyRaw = args.get('allow-any-drive');
+const allowAny = allowAnyRaw === true || allowAnyRaw === '1' || allowAnyDrive(process.env);
+if (allowAny) process.env.SIBAMBO_ALLOW_ANY_DRIVE = '1';
+const defaults = defaultLocalDemoPaths({ platform: process.platform, allowAnyDrive: allowAny, editorRoot });
+const rawRunRoot = opt('run-root', defaults.runRoot);
+const rawPlayground = opt('playground', defaults.playground);
+const rawRecordRoot = opt('record-root', defaults.recordRoot);
 
 try {
   assertNotCDrive(rawRunRoot, '--run-root');
@@ -113,7 +112,8 @@ const recordRoot = path.resolve(rawRecordRoot);
 const builder = path.resolve(opt('builder', path.join(editorRoot, '..', 'sibambo-bomc-builder')));
 const python = resolvePythonInterpreter({
   pythonFlag: typeof args.get('python') === 'string' ? args.get('python') : undefined,
-  envPython: process.env.SIBAMBO_PYTHON
+  envPython: process.env.SIBAMBO_PYTHON,
+  defaultPython: defaults.python || DEFAULT_PYTHON_WIN
 });
 if (!python || !fs.existsSync(python)) {
   fail('give --python <interpreter with Builder service requirements> or set SIBAMBO_PYTHON');
@@ -185,7 +185,7 @@ for (const [name, port] of Object.entries(PORTS)) {
   }
 }
 
-const playgroundSync = syncPlayground({ playground, clients, python, builder, runRoot });
+const playgroundSync = syncPlayground({ playground, clients, python, builder, runRoot, env: process.env });
 for (const warn of playgroundSync.warnings) {
   console.warn(`\x1b[33m${warn}\x1b[0m`);
 }
@@ -344,6 +344,7 @@ LOCAL DEMO READY  (loopback only · tanpa Auth0 · inferensi Claude/Codex tetap 
   Codex       lihat ${path.join(playground, 'codex-mcp.toml.txt')}
   Global opt  ${claudeGlobalCmd}
   Recorder    ${noRecord ? 'disabled (--no-record)' : recordRoot}
+  Storage     ${allowAny ? 'any drive (SIBAMBO_ALLOW_ANY_DRIVE=1)' : 'owner D: rule (default)'}
   Sessions    node tooling/local-demo/sessions.mjs list${noRecord ? '' : ` --record-root "${recordRoot}"`}
   Logs        ${path.join(runRoot, 'logs')}
 Press Ctrl+C to stop (menghapus discovery/rahasia jembatan; playground tetap disimpan).`);

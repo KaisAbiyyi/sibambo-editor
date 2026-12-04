@@ -6,7 +6,11 @@ import {
 	assertExportPathAllowed,
 	assertNotCDrive,
 	cleanupDiscoveryOnStop,
+	defaultLocalDemoPaths,
+	DEFAULT_PLAYGROUND_WIN,
 	DEFAULT_PYTHON_WIN,
+	DEFAULT_RECORD_ROOT_WIN,
+	DEFAULT_RUN_ROOT_WIN,
 	discoverSessions,
 	exportSession,
 	findSession,
@@ -21,6 +25,12 @@ const REPO_ROOT = path.resolve(import.meta.dir, '../../../..');
 const LOCAL_DEMO_DIR = path.join(REPO_ROOT, 'tooling', 'local-demo');
 const LAUNCH_SCRIPT = path.join(LOCAL_DEMO_DIR, 'launch.mjs');
 const SESSIONS_SCRIPT = path.join(LOCAL_DEMO_DIR, 'sessions.mjs');
+
+function strictStorageEnv() {
+	const env = { ...process.env };
+	delete env.SIBAMBO_ALLOW_ANY_DRIVE;
+	return env;
+}
 
 function withWorkspaceTmp(fn: (dir: string) => void) {
 	const dir = fs.mkdtempSync(path.join(REPO_ROOT, '.tmp-wp11-'));
@@ -100,12 +110,13 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 	});
 
 	test('T-L2: refuses C: paths in helpers, launch.mjs CLI, and sessions.mjs export --out; --help prints flags', () => {
-		expect(() => assertNotCDrive('C:\\projects\\playground', '--playground', 'win32')).toThrow(/must not be on C:/i);
-		expect(() => assertNotCDrive('c:/temp/run', '--run-root', 'linux')).toThrow(/must not be on C:/i);
-		expect(() => assertExportPathAllowed('C:\\out.jsonl', '--out', 'linux')).toThrow(/must not be on C:/i);
-		expect(() => assertExportPathAllowed('E:\\out.jsonl', '--out', 'win32')).toThrow(/must be on D:/i);
+		expect(() => assertNotCDrive('C:\\projects\\playground', '--playground', 'win32', {})).toThrow(/must not be on C:/i);
+		expect(() => assertNotCDrive('c:/temp/run', '--run-root', 'linux', {})).toThrow(/must not be on C:/i);
+		expect(() => assertExportPathAllowed('C:\\out.jsonl', '--out', 'linux', {})).toThrow(/must not be on C:/i);
+		expect(() => assertExportPathAllowed('E:\\out.jsonl', '--out', 'win32', {})).toThrow(/must be on D:/i);
 
-		const help = spawnSync(process.execPath, [LAUNCH_SCRIPT, '--help'], { encoding: 'utf8' });
+		const env = strictStorageEnv();
+		const help = spawnSync(process.execPath, [LAUNCH_SCRIPT, '--help'], { encoding: 'utf8', env });
 		expect(help.status).toBe(0);
 		expect(help.stdout).toContain('--playground');
 		expect(help.stdout).toContain('--record-root');
@@ -115,13 +126,15 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 		expect(help.stdout).toContain('--replace-task-owned');
 
 		const badPlayground = spawnSync(process.execPath, [LAUNCH_SCRIPT, '--playground', 'C:\\sibambo-pg'], {
-			encoding: 'utf8'
+			encoding: 'utf8',
+			env
 		});
 		expect(badPlayground.status).toBe(2);
 		expect(badPlayground.stderr).toContain('C:');
 
 		const badRecordRoot = spawnSync(process.execPath, [LAUNCH_SCRIPT, '--record-root', 'c:/sessions'], {
-			encoding: 'utf8'
+			encoding: 'utf8',
+			env
 		});
 		expect(badRecordRoot.status).toBe(2);
 		expect(badRecordRoot.stderr).toContain('C:');
@@ -144,6 +157,74 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 			})
 		).toBe('D:\\custom\\python.exe');
 		expect(() => parseClients('claude-code,bogus')).toThrow(/unknown client/i);
+	});
+
+	test('T-D1: the drive guard reads the exact override value at call time and validates the path', () => {
+		const env: Record<string, string> = {};
+		const guard = (target: string) => assertNotCDrive(target, '--run-root', 'win32', env);
+		expect(() => guard('C:\\x')).toThrow(/must not be on C:.*SIBAMBO_ALLOW_ANY_DRIVE=1/);
+		env.SIBAMBO_ALLOW_ANY_DRIVE = '1';
+		expect(() => guard('C:\\x')).not.toThrow();
+		expect(() => guard('')).toThrow(/non-empty/);
+		env.SIBAMBO_ALLOW_ANY_DRIVE = 'true';
+		expect(() => guard('C:\\x')).toThrow(/must not be on C:/);
+	});
+
+	test('T-D2: export drive restrictions are skipped only with the override', () => {
+		const env = { SIBAMBO_ALLOW_ANY_DRIVE: '1' };
+		expect(() => assertExportPathAllowed('E:\\o.jsonl', '--out', 'win32', env)).not.toThrow();
+		expect(() => assertExportPathAllowed('C:\\o.jsonl', '--out', 'win32', env)).not.toThrow();
+		expect(() => assertExportPathAllowed('E:\\o.jsonl', '--out', 'win32', {})).toThrow(/must be on D:/);
+		expect(() => assertExportPathAllowed('C:\\o.jsonl', '--out', 'win32', {})).toThrow(/must not be on C:/);
+	});
+
+	test('T-D3: only Windows override defaults are derived from the workspace', () => {
+		const editorRoot = 'C:\\Users\\x\\sibambo\\sibambo-editor';
+		const strict = defaultLocalDemoPaths({ platform: 'win32', editorRoot });
+		expect(strict).toEqual({
+			runRoot: DEFAULT_RUN_ROOT_WIN,
+			playground: DEFAULT_PLAYGROUND_WIN,
+			recordRoot: DEFAULT_RECORD_ROOT_WIN,
+			python: DEFAULT_PYTHON_WIN
+		});
+		expect(Object.values(strict).every((value) => !value.startsWith('C:'))).toBe(true);
+		expect(defaultLocalDemoPaths({ platform: 'win32', editorRoot, allowAnyDrive: true })).toEqual({
+			runRoot: 'C:\\Users\\x\\sibambo\\scratch\\local-demo-run',
+			playground: 'C:\\Users\\x\\sibambo\\playground',
+			recordRoot: 'C:\\Users\\x\\sibambo\\outputs\\mcp-sessions',
+			python: 'C:\\Users\\x\\sibambo\\outputs\\venvs\\builder-v2\\Scripts\\python.exe'
+		});
+		const linux = { platform: 'linux', editorRoot: '/workspace/sibambo-editor' };
+		expect(defaultLocalDemoPaths({ ...linux, allowAnyDrive: true })).toEqual(defaultLocalDemoPaths(linux));
+	});
+
+	test('T-D4: the launcher flag skips the C: guard before validating Python', () => {
+		withWorkspaceTmp((dir) => {
+			const result = spawnSync(process.execPath, [
+				LAUNCH_SCRIPT, '--allow-any-drive', '--playground', 'C:\\sibambo-pg',
+				'--python', path.join(dir, 'missing-python.exe')
+			], { encoding: 'utf8', env: strictStorageEnv() });
+			expect(result.status).toBe(2);
+			expect(result.stderr).toContain('--python');
+			expect(result.stderr).not.toContain('must not be on C:');
+		});
+	});
+
+	test('T-D5: the launcher honors the process environment override', () => {
+		withWorkspaceTmp((dir) => {
+			const result = spawnSync(process.execPath, [
+				LAUNCH_SCRIPT, '--playground', 'C:\\sibambo-pg', '--python', path.join(dir, 'missing-python.exe')
+			], { encoding: 'utf8', env: { ...strictStorageEnv(), SIBAMBO_ALLOW_ANY_DRIVE: '1' } });
+			expect(result.status).toBe(2);
+			expect(result.stderr).toContain('--python');
+			expect(result.stderr).not.toContain('must not be on C:');
+		});
+	});
+
+	test('T-D6: launcher help documents the drive override flag', () => {
+		const result = spawnSync(process.execPath, [LAUNCH_SCRIPT, '--help'], { encoding: 'utf8' });
+		expect(result.status).toBe(0);
+		expect(result.stdout).toContain('--allow-any-drive');
 	});
 
 	test('T-L3: warns on existing CLAUDE.md or AGENTS.md in playground and never deletes or overwrites them', () => {
@@ -327,7 +408,7 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 			const badExport = spawnSync(
 				process.execPath,
 				[SESSIONS_SCRIPT, 'export', 'abcdef12', '--out', 'C:\\bad.jsonl', '--record-root', recordRoot],
-				{ encoding: 'utf8' }
+				{ encoding: 'utf8', env: strictStorageEnv() }
 			);
 			expect(badExport.status).toBe(2);
 			expect(badExport.stderr).toContain('C:');

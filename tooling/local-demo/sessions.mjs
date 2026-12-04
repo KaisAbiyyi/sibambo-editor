@@ -2,11 +2,12 @@
 // Sibambo MCP session recorder inspector (SIB-MCP-MODELING-001 v2.3 §C17). Read-only over JSONL logs.
 //   node tooling/local-demo/sessions.mjs list [--date YYYY-MM-DD] [--record-root <dir>]
 //   node tooling/local-demo/sessions.mjs show <session8> [--record-root <dir>]
-//   node tooling/local-demo/sessions.mjs export <session8> --out <D:path> [--record-root <dir>]
+//   node tooling/local-demo/sessions.mjs export <session8> --out <path> [--record-root <dir>]
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  DEFAULT_RECORD_ROOT_WIN,
+  allowAnyDrive,
+  defaultLocalDemoPaths,
   discoverSessions,
   exportSession,
   findSession,
@@ -19,13 +20,16 @@ const USAGE = `Sibambo MCP Session Tool (read-only)
 Penggunaan:
   node tooling/local-demo/sessions.mjs list [--date YYYY-MM-DD] [--record-root <dir>]
   node tooling/local-demo/sessions.mjs show <session8> [--record-root <dir>]
-  node tooling/local-demo/sessions.mjs export <session8> --out <D:path> [--record-root <dir>]
+  node tooling/local-demo/sessions.mjs export <session8> --out <path; D: kecuali SIBAMBO_ALLOW_ANY_DRIVE=1> [--record-root <dir>]
   node tooling/local-demo/sessions.mjs --help
 `;
 
 const editorRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const defaultRecordRoot =
-  process.platform === 'win32' ? DEFAULT_RECORD_ROOT_WIN : path.join(editorRoot, '.local-demo-sessions');
+const defaultRecordRoot = defaultLocalDemoPaths({
+  platform: process.platform,
+  allowAnyDrive: allowAnyDrive(process.env),
+  editorRoot
+}).recordRoot;
 
 function fail(message) {
   console.error('SESSIONS: ' + message);
@@ -72,7 +76,7 @@ try {
   } else if (sub === 'export') {
     const session8 = positional[0];
     const outPath = opts.get('out');
-    if (!session8 || !outPath) fail('usage: sessions.mjs export <session8> --out <D:path>');
+    if (!session8 || !outPath) fail('usage: sessions.mjs export <session8> --out <path; D: kecuali SIBAMBO_ALLOW_ANY_DRIVE=1>');
     const res = exportSession(recordRoot, session8, outPath);
     console.log(`Exported ${res.session} -> ${res.out}`);
   } else {
