@@ -7,47 +7,87 @@ export const DEFAULT_RECORD_ROOT_WIN = 'D:\\projects\\sibambo\\outputs\\mcp-sess
 export const DEFAULT_PYTHON_WIN = 'D:\\projects\\sibambo\\outputs\\venvs\\builder-v2\\Scripts\\python.exe';
 export const SUPPORTED_CLIENTS = ['claude-code', 'codex', 'other'];
 
+const DRIVE_OVERRIDE_HINT =
+  ' — set SIBAMBO_ALLOW_ANY_DRIVE=1 (or launcher --allow-any-drive) on a machine where this rule does not apply';
+
+export function allowAnyDrive(env = process.env) {
+  return env?.SIBAMBO_ALLOW_ANY_DRIVE === '1';
+}
+
 /**
- * Rejects any path on drive C: (both explicit Windows `C:...` strings across platforms
- * and resolved `C:\` roots on Windows).
+ * In strict mode, rejects explicit C: paths across platforms and resolved C: paths on Windows.
  */
-export function assertNotCDrive(targetPath, label, platform = process.platform) {
+export function assertNotCDrive(targetPath, label, platform = process.platform, env = process.env) {
   if (typeof targetPath !== 'string' || !targetPath.trim()) {
     throw new Error(`${label} must be a non-empty path`);
   }
+  if (allowAnyDrive(env)) return;
   const trimmed = targetPath.trim();
   if (/^c:(?:[\\/]|$)/i.test(trimmed)) {
-    throw new Error(`${label} must not be on C: (workspace storage rule): ${targetPath}`);
+    throw new Error(`${label} must not be on C: (workspace storage rule): ${targetPath}${DRIVE_OVERRIDE_HINT}`);
   }
   if (platform === 'win32') {
     const resolved = path.win32.resolve(trimmed);
     if (/^c:/i.test(resolved)) {
-      throw new Error(`${label} must not be on C: (workspace storage rule): ${resolved}`);
+      throw new Error(`${label} must not be on C: (workspace storage rule): ${resolved}${DRIVE_OVERRIDE_HINT}`);
     }
   }
 }
 
 /**
- * Enforces `D:` destination on Windows and rejects any `C:` path everywhere.
+ * Enforces the strict drive policy for exports and always requires a non-empty path.
  */
-export function assertExportPathAllowed(targetPath, label = '--out', platform = process.platform) {
-  assertNotCDrive(targetPath, label, platform);
+export function assertExportPathAllowed(targetPath, label = '--out', platform = process.platform, env = process.env) {
+  assertNotCDrive(targetPath, label, platform, env);
+  if (allowAnyDrive(env)) return;
   const trimmed = targetPath.trim();
   if (/^[a-zA-Z]:/.test(trimmed) && !/^d:(?:[\\/]|$)/i.test(trimmed)) {
-    throw new Error(`${label} must be on D:: ${targetPath}`);
+    throw new Error(`${label} must be on D:: ${targetPath}${DRIVE_OVERRIDE_HINT}`);
   }
   if (platform === 'win32') {
     const resolved = path.win32.resolve(trimmed);
     if (!/^d:\\/i.test(resolved)) {
-      throw new Error(`${label} must be on D:: ${resolved}`);
+      throw new Error(`${label} must be on D:: ${resolved}${DRIVE_OVERRIDE_HINT}`);
     }
   }
 }
 
-export function resolvePythonInterpreter({ pythonFlag, envPython, existsSync = fs.existsSync, platform = process.platform }) {
+export function defaultLocalDemoPaths({ platform = process.platform, allowAnyDrive: any = false, editorRoot }) {
+  if (platform !== 'win32') {
+    return {
+      runRoot: path.join(editorRoot, '.local-demo-run'),
+      playground: path.join(editorRoot, '.local-demo-playground'),
+      recordRoot: path.join(editorRoot, '.local-demo-sessions'),
+      python: ''
+    };
+  }
+  if (!any) {
+    return {
+      runRoot: DEFAULT_RUN_ROOT_WIN,
+      playground: DEFAULT_PLAYGROUND_WIN,
+      recordRoot: DEFAULT_RECORD_ROOT_WIN,
+      python: DEFAULT_PYTHON_WIN
+    };
+  }
+  const ws = path.win32.resolve(editorRoot, '..');
+  return {
+    runRoot: path.win32.join(ws, 'scratch', 'local-demo-run'),
+    playground: path.win32.join(ws, 'playground'),
+    recordRoot: path.win32.join(ws, 'outputs', 'mcp-sessions'),
+    python: path.win32.join(ws, 'outputs', 'venvs', 'builder-v2', 'Scripts', 'python.exe')
+  };
+}
+
+export function resolvePythonInterpreter({
+  pythonFlag,
+  envPython,
+  existsSync = fs.existsSync,
+  platform = process.platform,
+  defaultPython = DEFAULT_PYTHON_WIN
+}) {
   if (typeof pythonFlag === 'string' && pythonFlag.trim()) return pythonFlag.trim();
   if (typeof envPython === 'string' && envPython.trim()) return envPython.trim();
-  if (platform === 'win32' && existsSync(DEFAULT_PYTHON_WIN)) return DEFAULT_PYTHON_WIN;
+  if (platform === 'win32' && existsSync(defaultPython)) return defaultPython;
   return '';
 }
 
@@ -118,9 +158,9 @@ function writeIfChanged(filePath, content) {
  * Writes secret-free client MCP registrations into `playground`, never modifying
  * other files, and warns (without deleting) if `CLAUDE.md` or `AGENTS.md` exists.
  */
-export function syncPlayground({ playground, clients, python, builder, runRoot, platform = process.platform }) {
-  assertNotCDrive(playground, '--playground', platform);
-  assertNotCDrive(runRoot, '--run-root', platform);
+export function syncPlayground({ playground, clients, python, builder, runRoot, platform = process.platform, env = process.env }) {
+  assertNotCDrive(playground, '--playground', platform, env);
+  assertNotCDrive(runRoot, '--run-root', platform, env);
   fs.mkdirSync(playground, { recursive: true });
 
   const written = [];
@@ -313,8 +353,8 @@ export function formatSessionShow(summary) {
   return lines.join('\n');
 }
 
-export function exportSession(recordRoot, sessionPrefix, outPath, platform = process.platform) {
-  assertExportPathAllowed(outPath, '--out', platform);
+export function exportSession(recordRoot, sessionPrefix, outPath, platform = process.platform, env = process.env) {
+  assertExportPathAllowed(outPath, '--out', platform, env);
   const found = findSession(recordRoot, sessionPrefix);
   const resolvedOut = platform === 'win32' ? path.win32.resolve(outPath) : path.resolve(outPath);
   fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });

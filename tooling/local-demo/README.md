@@ -2,7 +2,7 @@
 
 Dokumen panduan owner untuk pengujian bebas **SIB-MCP-MODELING-001** (Claude Code & Codex terhubung langsung ke dokumen Editor yang sedang Anda buka).
 
-> **Batas yang jujur.** Service relay, jembatan MCP, dan Editor berjalan lokal pada alamat loopback (`127.0.0.1` / `localhost`). *Inferensi model* Claude/Codex tetap menggunakan akun cloud Anda (membutuhkan internet). Mode ini **bukan** konfigurasi produksi/remote dan seluruh data lokal wajib disimpan di drive **D:** (launcher dan `sessions.mjs` menolak path di `C:`).
+> **Batas yang jujur.** Service relay, jembatan MCP, dan Editor berjalan lokal pada alamat loopback (`127.0.0.1` / `localhost`). Gunakan mode ini untuk pengujian lokal. *Inferensi model* Claude/Codex tetap menggunakan akun cloud Anda (membutuhkan internet). Secara default, aturan mesin owner menyimpan data lokal di **D:** dan menolak path di `C:`. Pada mesin lain, set `SIBAMBO_ALLOW_ANY_DRIVE=1` atau jalankan launcher dengan `--allow-any-drive` agar drive mana pun diizinkan dan default Windows mengikuti folder workspace.
 
 ---
 
@@ -20,6 +20,12 @@ Dari root repo `sibambo-editor`:
 
 ```powershell
 node tooling/local-demo/launch.mjs
+```
+
+Untuk Windows tanpa drive `D:`, letakkan venv di `<workspace>\outputs\venvs\builder-v2` lalu jalankan:
+
+```powershell
+node tooling/local-demo/launch.mjs --allow-any-drive
 ```
 
 Atau tentukan interpreter Python / direktori khusus:
@@ -75,7 +81,7 @@ Launcher membuat file konfigurasi stabil dan bebas rahasia di `D:\projects\sibam
   node tooling/local-demo/sessions.mjs show <session8>
   node tooling/local-demo/sessions.mjs export <session8> --out D:\projects\sibambo\outputs\laporan-sesi.jsonl
   ```
-  Kirimkan ID `<session8>` atau file hasil `export` (hanya mengizinkan tujuan di `D:`) ketika melaporkan temuan.
+  Kirimkan ID `<session8>` atau file hasil `export` ketika melaporkan temuan. Secara default tujuan export di Windows harus di `D:`. Untuk workspace di drive lain, set `$env:SIBAMBO_ALLOW_ANY_DRIVE = '1'` pada shell yang menjalankan `sessions.mjs`. Flag launcher hanya berlaku pada proses launcher dan turunannya.
 
 Menghentikan launcher (`Ctrl+C`) akan mematikan service/Editor dan menghapus file rahasia sementara (`private/bridge-*.json`), namun **tetap menyimpan** konfigurasi playground di `D:\projects\sibambo\playground\` serta log sesi di `outputs\mcp-sessions\`.
 
