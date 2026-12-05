@@ -7,6 +7,7 @@ const scratch = fileURLToPath(new URL('../../../scratch/wp12/', import.meta.url)
 export default defineConfig<{}, { localDemo: boolean }>({
 	testDir: './tests',
 	testMatch: 'agent-addon.spec.ts',
+	globalSetup: './tests/agent-addon.setup.ts',
 	workers: 1,
 	fullyParallel: false,
 	outputDir: path.join(scratch, 'playwright-artifacts'),

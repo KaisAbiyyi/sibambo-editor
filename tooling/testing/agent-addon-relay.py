@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 
@@ -26,6 +27,9 @@ def stop_on_windows(pid):
 
 
 def supervise(editor, work):
+    node = shutil.which('node')
+    if node is None:
+        raise RuntimeError('Node.js is required on PATH to start the WP12 production launcher.')
     work = Path(work)
     run_root = work / 'run'
     log_path = work / 'launcher.log'
@@ -53,6 +57,12 @@ def supervise(editor, work):
         listing = subprocess.check_output(['ps', '-e', '-o', 'pgid='], text=True)
         return listing.split().count(str(pid))
 
+    def settled_survivors(pid):
+        deadline = time.monotonic() + 2.5
+        while (count := survivors(pid)) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        return count
+
     stop = threading.Event()
 
     def wait_for_parent():
@@ -61,19 +71,19 @@ def supervise(editor, work):
 
     with log_path.open('wb') as log:
         launcher = subprocess.Popen(
-            [shutil.which('node'), 'tooling/local-demo/launch.mjs', '--python', sys.executable,
+            [node, 'tooling/local-demo/launch.mjs', '--python', sys.executable,
              '--run-root', str(run_root), '--playground', str(work / 'playground'),
              '--record-root', str(work / 'sessions'), '--clients', 'other', '--rebuild'],
             cwd=editor, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **options,
         )
-        assigned = False
+        tracked = not windows
         forced = False
         try:
             if windows:
                 handle = win32api.OpenProcess(win32con.PROCESS_SET_QUOTA | win32con.PROCESS_TERMINATE, False, launcher.pid)
                 try:
                     win32job.AssignProcessToJobObject(job, handle)
-                    assigned = True
+                    tracked = True
                 finally:
                     handle.Close()
             threading.Thread(target=wait_for_parent, daemon=True).start()
@@ -87,32 +97,40 @@ def supervise(editor, work):
                 raise RuntimeError(f'launcher exited before readiness: {launcher.returncode}; see {log_path}')
         finally:
             try:
-                if launcher.poll() is None:
+                if tracked and launcher.poll() is None:
                     if windows:
                         stop_on_windows(launcher.pid)
                     else:
                         launcher.send_signal(signal.SIGINT)
                     launcher.wait(timeout=10)
             finally:
-                if not assigned and windows and launcher.poll() is None:
-                    subprocess.run(['taskkill', '/PID', str(launcher.pid), '/T', '/F'], check=True, stdout=log)
-                orphans = survivors(launcher.pid)
-                if orphans:
-                    forced = True
-                    if windows:
-                        win32job.TerminateJobObject(job, 1)
-                    else:
-                        os.killpg(launcher.pid, signal.SIGKILL)
-                launcher.wait()
-                remaining = survivors(launcher.pid)
-                discovery = len(list((run_root / 'private').glob('bridge-*.json')))
-                receipt = {'orphans': orphans, 'remaining': remaining, 'discovery': discovery,
-                           'launcherExit': launcher.returncode, 'forced': forced}
-                (work / 'cleanup.json').write_text(json.dumps(receipt), encoding='utf-8')
-                if job is not None:
-                    job.Close()
-                if orphans or remaining or discovery or launcher.returncode:
-                    raise RuntimeError(f'local-demo cleanup or launcher exit failed: {receipt}')
+                try:
+                    if not tracked and launcher.poll() is None:
+                        forced = True
+                        subprocess.run(['taskkill', '/PID', str(launcher.pid), '/T', '/F'], stdout=log, stderr=log)
+                        if launcher.poll() is None:
+                            launcher.kill()
+                    orphans = settled_survivors(launcher.pid) if tracked else None
+                    if orphans:
+                        forced = True
+                        if windows:
+                            win32job.TerminateJobObject(job, 1)
+                        else:
+                            try:
+                                os.killpg(launcher.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                    launcher.wait()
+                    remaining = settled_survivors(launcher.pid) if tracked else None
+                    discovery = len(list((run_root / 'private').glob('bridge-*.json')))
+                    receipt = {'orphans': orphans, 'remaining': remaining, 'discovery': discovery,
+                               'launcherExit': launcher.returncode, 'forced': forced}
+                    (work / 'cleanup.json').write_text(json.dumps(receipt), encoding='utf-8')
+                    if tracked and (orphans or remaining or discovery or launcher.returncode):
+                        raise RuntimeError(f'local-demo cleanup or launcher exit failed: {receipt}')
+                finally:
+                    if job is not None:
+                        job.Close()
 
 
 async def stdio_inventory(builder, run_root):

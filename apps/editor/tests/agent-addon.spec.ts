@@ -1,51 +1,30 @@
 import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { g3, opening } from '../unit/arch/fixtures/modules';
+import { BomcDocument } from '@sibambo/bomc-document/document';
+import { readWebBomc } from '@sibambo/bomc-document/reader';
+import { BomcWriter } from '@sibambo/bomc-document/writer';
+import { readManaged } from '../src/lib/arch/managed';
+import { g1, g3, g4, g8, opening } from '../unit/arch/fixtures/modules';
+import { startHelper, workspace } from './agent-addon.setup';
 
 const test = base.extend<{}, { localDemo: boolean }>({
 	localDemo: [false, { option: true, scope: 'worker' }]
 });
-const editor = fileURLToPath(new URL('../../../', import.meta.url));
-const workspace = path.dirname(path.resolve(editor));
 const builder = path.join(workspace, 'sibambo-bomc-builder');
-const scratch = path.join(workspace, 'scratch', 'wp12');
-const python = process.env.SIBAMBO_PYTHON ?? (process.platform === 'win32'
-	? path.join(workspace, 'outputs', 'venvs', 'builder-v2', 'Scripts', 'python.exe')
-	: 'python3');
-const helper = path.join(editor, 'tooling', 'testing', 'agent-addon-relay.py');
 const jakartaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta', dateStyle: 'short' }).format(new Date());
 const screenshots = path.join(workspace, 'outputs', jakartaDate, 'mcp-addon-p1');
 const session = randomUUID().replaceAll('-', '');
 const room = g3();
 const door = opening('door', 'shell', 1, 0.9, 2.1, 0, 'door');
 
-function startHelper(args: string[]) {
-	const child = spawn(python, ['-B', helper, ...args], { cwd: editor, windowsHide: true });
-	let stdout = '';
-	let stderr = '';
-	child.stdout.setEncoding('utf8');
-	child.stderr.setEncoding('utf8');
-	child.stdout.on('data', (chunk) => { stdout += chunk; });
-	child.stderr.on('data', (chunk) => { stderr += chunk; });
-	child.stdin.on('error', () => { /* The close result includes an early child exit. */ });
-	const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-		child.once('error', reject);
-		child.once('close', (code, signal) => resolve({ code, signal }));
-	});
-	return { child, exited, stdout: () => stdout, stderr: () => stderr };
-}
-
-let demo: ReturnType<typeof startHelper> | undefined;
 let context: BrowserContext | undefined;
 let page: Page;
 let work: string;
 let savedBomc: string;
 let closedScene: string;
-let beforeSave: string;
+let g10Pins: Record<'G1' | 'G4' | 'G8', string>;
 let revision = 0;
 
 async function relay<T>(tool: string, args: object = {}): Promise<T> {
@@ -93,6 +72,24 @@ async function openBomc(tab: Page, file: string) {
 	await expect(writable(tab)).toHaveText('Writable BOMC');
 }
 
+async function saveBomc(tab: Page, file: string) {
+	const menuFile = await menu(tab, 'File');
+	const downloaded = tab.waitForEvent('download');
+	await menuFile.getByRole('button', { name: /^Save BOMC/ }).click();
+	const download = await downloaded;
+	expect(download.suggestedFilename()).toMatch(/\.bomc$/);
+	await download.saveAs(file);
+	expect((await stat(file)).size).toBeGreaterThan(0);
+	await expect(footer(tab)).toContainText('Saved BOMC');
+}
+
+function createModuleChanges(module: ReturnType<typeof g3>) {
+	return [
+		{ op: 'create_module', moduleId: module.moduleId, transform: module.transform, materials: module.materials },
+		...module.elements.map((element) => ({ op: 'add', moduleId: module.moduleId, element }))
+	];
+}
+
 async function edit(changes: object[]) {
 	await relay('edit_model', { changes, baseRevision: revision });
 	revision += 1;
@@ -125,38 +122,17 @@ test.describe('WP12 production local demo through the scripted Builder relay', (
 	test.skip(({ localDemo }) => !localDemo, 'Use playwright.agent-addon.config.ts to start the cross-repo local demo.');
 
 	test.beforeAll(async ({ browser, baseURL }) => {
-		await mkdir(scratch, { recursive: true });
-		work = await mkdtemp(path.join(scratch, 'local-demo-'));
-		demo = startHelper(['serve', editor, work]);
-		const running = demo;
-		await Promise.race([
-			new Promise<void>((resolve) => {
-				running.child.stdout.on('data', () => {
-					if (running.stdout().includes('WP12_READY')) resolve();
-				});
-			}),
-			running.exited.then((result) => {
-				throw new Error('Local demo exited before readiness: ' + JSON.stringify(result) + '\n'
-					+ running.stderr() + '\nLauncher log: ' + path.join(work, 'launcher.log'));
-			})
-		]);
+		const run = process.env.WP12_E2E_WORK;
+		if (!run) throw new Error('The WP12 local-demo setup did not provide a run directory.');
+		work = run;
+		const pins = new URL('../unit/arch/golden/g10-cp5-bake-hashes.json', import.meta.url);
+		g10Pins = JSON.parse(await readFile(pins, 'utf8')).hashes;
 		context = await browser.newContext({ baseURL, viewport: { width: 1280, height: 900 } });
 		page = await context.newPage();
 	});
 
-	test.afterAll(async ({}, testInfo) => {
-		try {
-			await context?.close();
-		} finally {
-			if (demo) {
-				demo.child.stdin.end();
-				const status = await demo.exited;
-				const receipt = await readFile(path.join(work, 'cleanup.json'), 'utf8');
-				await testInfo.attach('local-demo-process-cleanup', { body: receipt, contentType: 'application/json' });
-				expect(JSON.parse(receipt)).toMatchObject({ orphans: 0, remaining: 0, discovery: 0, forced: false });
-				expect(status, demo.stderr()).toEqual({ code: 0, signal: null });
-			}
-		}
+	test.afterAll(async () => {
+		await context?.close();
 	});
 
 	test('T-I1 one-click sign-in, new authoring document and connected relay', async () => {
@@ -179,10 +155,7 @@ test.describe('WP12 production local demo through the scripted Builder relay', (
 	});
 
 	test('T-I2 G3 adds one revision and yields one module with 24 hard edges', async ({}, testInfo) => {
-		await edit([
-			{ op: 'create_module', moduleId: room.moduleId, transform: room.transform, materials: room.materials },
-			...room.elements.map((element) => ({ op: 'add', moduleId: room.moduleId, element }))
-		]);
+		await edit(createModuleChanges(room));
 		expect(await expectOneModule(0)).toBe(24);
 		closedScene = await textScene();
 		expect(closedScene).toMatch(/^Arch modules 1:$/m);
@@ -231,17 +204,10 @@ test.describe('WP12 production local demo through the scripted Builder relay', (
 	});
 
 	test('T-I6 downloaded BOMC reopens as authoring with identical scene description', async ({}, testInfo) => {
-		beforeSave = await textScene();
+		const beforeSave = await textScene();
 		await agent(page).getByRole('button', { name: 'Tutup panel Agent' }).click();
-		const file = await menu(page, 'File');
-		const downloaded = page.waitForEvent('download');
-		await file.getByRole('button', { name: /^Save BOMC/ }).click();
-		const download = await downloaded;
-		expect(download.suggestedFilename()).toMatch(/\.bomc$/);
-		savedBomc = path.join(work, download.suggestedFilename());
-		await download.saveAs(savedBomc);
-		expect((await stat(savedBomc)).size).toBeGreaterThan(0);
-		await expect(footer(page)).toContainText('Saved BOMC');
+		savedBomc = path.join(work, 'saved-room.bomc');
+		await saveBomc(page, savedBomc);
 		await openBomc(page, savedBomc);
 		await openAgent(page);
 		await expect(agent(page)).toHaveAttribute('data-authoring-revision', /^\d+$/);
@@ -270,4 +236,53 @@ test.describe('WP12 production local demo through the scripted Builder relay', (
 			await second.close();
 		}
 	});
+
+	for (const [name, make] of [['G1', g1], ['G4', g4], ['G8', g8]] as const) {
+		for (const sample of [1, 2]) {
+			test('G10 Chromium ' + name + ' fresh kernel ' + sample + ' matches the CP5 pin', async ({}, testInfo) => {
+				// Match the document ID in verify-g10-cp5.ts because canonical face and material IDs participate in the digest.
+				const documentId = '4a2e1c9b-7d3f-4a8e-9b2c-1d4e5f6a7b8c';
+				const stem = name + '-' + sample;
+				const seedPath = path.join(work, stem + '-seed.bomc');
+				const savedPath = path.join(work, stem + '.bomc');
+				const seed = BomcDocument.create({ documentId, name });
+				const writer = new BomcWriter(seed);
+				try {
+					await writeFile(seedPath, new Uint8Array((await writer.write()).bytes));
+				} finally {
+					writer.dispose();
+					seed.dispose();
+				}
+				const tab = await page.context().newPage();
+				try {
+					await tab.goto('/?renderer=webgl2');
+					await openBomc(tab, seedPath);
+					await openAgent(tab);
+					await connect(tab);
+					await expect(agent(tab)).toHaveAttribute('data-authoring-revision', '0');
+					const module = make();
+					await relay('edit_model', { changes: createModuleChanges(module), baseRevision: 0 });
+					await expect(agent(tab)).toHaveAttribute('data-authoring-revision', '1');
+					await agent(tab).getByRole('button', { name: 'Tutup panel Agent' }).click();
+					await saveBomc(tab, savedPath);
+					const saved = await readWebBomc(new Uint8Array(await readFile(savedPath)));
+					try {
+						const graph = saved.snapshot().graph;
+						expect(graph.documentId).toBe(documentId);
+						const records = readManaged(graph);
+						expect([...records.keys()]).toEqual([module.moduleId]);
+						const record = records.get(module.moduleId);
+						const digest = record?.entry.bakedMeshSha256;
+						expect(record?.state).toBe('ok');
+						expect(digest, name + ' Chromium sample ' + sample).toBe(g10Pins[name]);
+						await testInfo.attach('chromium-cp5-digest', { body: JSON.stringify({ name, sample, digest }), contentType: 'application/json' });
+					} finally {
+						saved.dispose();
+					}
+				} finally {
+					await tab.close();
+				}
+			});
+		}
+	}
 });
