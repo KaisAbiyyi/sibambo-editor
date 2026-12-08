@@ -263,4 +263,26 @@ describe('AgentLink', () => {
 		expect(sDisp.sockets).toHaveLength(1);
 		expect(sDisp.link.status.phase).toBe('closed');
 	});
+
+	test('SE-05: synchronous onclose from stale socket during goOnline does not schedule duplicate reconnect or leak old socket', async () => {
+		const { link, sockets, timers, tickets, goOnline } = setup();
+		await flush();
+		const stale = sockets[0]!;
+		// Override close() to synchronously fire onclose, mimicking browser/WebSocket close during reconnect.
+		stale.close = function (code?: number, reason?: string) {
+			this.closed = { code, reason };
+			this.readyState = 3;
+			this.onclose?.({ code: code ?? 1000, reason });
+		};
+		// Trigger online while stale socket is still connecting (not OPEN/connected).
+		goOnline();
+		await flush();
+		expect(stale.closed).toEqual({ code: 1000, reason: 'reconnecting online' });
+		expect(timers).toHaveLength(0);
+		expect(tickets).toEqual([{ refresh: false }, { refresh: true }]);
+		expect(sockets).toHaveLength(2);
+		sockets[1]!.open();
+		expect(link.status.phase).toBe('connected');
+		link.dispose();
+	});
 });

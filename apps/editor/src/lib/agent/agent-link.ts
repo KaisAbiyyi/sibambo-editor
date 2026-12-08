@@ -297,6 +297,7 @@ export class AgentLink {
 	private handleOnline() {
 		if (this.stopped) return;
 		if (this.socket && this.socket.readyState === OPEN && this.statusValue.phase === 'connected') return;
+		this.generation += 1;
 		const stale = this.socket;
 		this.socket = null;
 		try { stale?.close(1000, 'reconnecting online'); } catch { /* already closed */ }
