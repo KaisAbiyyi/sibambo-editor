@@ -4,7 +4,7 @@ import { ArchError } from '../../src/lib/arch/errors';
 import { evaluateModule } from '../../src/lib/arch/evaluate';
 import { createKernel, type Kernel } from '../../src/lib/arch/kernel';
 import type { ArchModule } from '../../src/lib/arch/schema';
-import { frameWidth } from '../../src/lib/arch/elements';
+import { DOOR_GAP, frameWidth } from '../../src/lib/arch/elements';
 import { g1, g3, g4, g8, g9, moduleOf, opening, space, wall } from './fixtures/modules';
 
 let kernel: Kernel;
@@ -56,26 +56,42 @@ describe('openings: G8 volumes, inserts and reveals', () => {
 		expect(Array.from(new Set(part(e, 'door/leaf').mesh.triTag)).map((t) => e.tags[t]!.materialId)).toEqual(['sib-door']);
 		expect(Array.from(new Set(part(e, 'door/frame').mesh.triTag)).map((t) => e.tags[t]!.materialId)).toEqual(['sib-frame']);
 	});
-	test('frame dimension rule fw = min(0.045, w/12, h/12, t/4); door leaf stands perpendicular at the hinge jamb on the swing side', () => {
+	test('frame dimension rule fw = min(0.045, w/12, h/12, t/4); door leaf is closed in the frame, flush with the swing-side wall face', () => {
 		expect(frameWidth(0.9, 2.1, 0.15)).toBeCloseTo(0.0375, 12);
 		expect(frameWidth(3, 3, 0.4)).toBe(0.045);
 		const e = evaluate(g8());
 		const fw = 0.0375, lt = Math.min(0.035, 0.75 * fw);
 		const leaf = bbox(part(e, 'door/leaf'));
-		// south wall: d=+x, n=+y, side right ⇒ yL=0; swing side "left" is +y (into the room)
-		expect(leaf.min[0]).toBeCloseTo(1.0 + fw, 6);
-		expect(leaf.max[0]).toBeCloseTo(1.0 + fw + lt, 6);
-		expect(leaf.min[1]).toBeCloseTo(0, 6);
-		expect(leaf.max[1]).toBeCloseTo(0.9 - 2 * fw, 6);
-		expect(leaf.max[2]).toBeCloseTo(2.1 - fw, 6);
+		// south wall: d=+x, n=+y, side right ⇒ yR=-0.15, yL=0; swing side "left" is flush with yL=0
+		expect(leaf.min[0]).toBeCloseTo(1.0 + fw + DOOR_GAP, 6);
+		expect(leaf.max[0]).toBeCloseTo(1.9 - fw - DOOR_GAP, 6);
+		expect(leaf.min[1]).toBeCloseTo(-lt, 6);
+		expect(leaf.max[1]).toBeCloseTo(0, 6);
+		expect(leaf.min[2]).toBeCloseTo(0, 6);
+		expect(leaf.max[2]).toBeCloseTo(2.1 - fw - DOOR_GAP, 6);
+		// gap to jambs and head
+		expect(leaf.min[0] - (1.0 + fw)).toBeCloseTo(DOOR_GAP, 6);
+		expect((1.9 - fw) - leaf.max[0]).toBeCloseTo(DOOR_GAP, 6);
+		expect((2.1 - fw) - leaf.max[2]).toBeCloseTo(DOOR_GAP, 6);
 		const glass = bbox(part(e, 'win/glazing'));
 		expect(glass.max[1] - glass.min[1]).toBeCloseTo(Math.min(0.008, 0.05), 6);
 		expect((glass.max[1] + glass.min[1]) / 2).toBeCloseTo(-0.075, 6); // centred on the body (−0.15…0)
 		const doorRight = evaluate(withOpening(g3(), { ...opening('d2', 'shell', 2.0, 0.9, 2.1, 0, 'door', { swing: { hinge: 'end', side: 'right' } }) }));
 		const leaf2 = bbox(part(doorRight, 'd2/leaf'));
-		expect(leaf2.max[0]).toBeCloseTo(2.9 - fw, 6);
-		expect(leaf2.max[1]).toBeCloseTo(-0.15, 6);
-		expect(leaf2.min[1]).toBeCloseTo(-0.15 - (0.9 - 2 * fw), 6);
+		expect(leaf2.min[0]).toBeCloseTo(2.0 + fw + DOOR_GAP, 6);
+		expect(leaf2.max[0]).toBeCloseTo(2.9 - fw - DOOR_GAP, 6);
+		expect(leaf2.min[1]).toBeCloseTo(-0.15, 6);
+		expect(leaf2.max[1]).toBeCloseTo(-0.15 + lt, 6);
+		// negative: both leaves stay inside the wall slab across the wall (-0.15…0)
+		for (const b of [leaf, leaf2]) {
+			expect(b.min[1]).toBeGreaterThanOrEqual(-0.15 - 1e-9);
+			expect(b.max[1]).toBeLessThanOrEqual(0 + 1e-9);
+		}
+	});
+	test('a door too narrow for a leaf keeps its frame and has no leaf part', () => {
+		const e = evaluate(withOpening(g3(), opening('d', 'shell', 1.0, 0.006, 2.1, 0, 'door')));
+		expect(e.parts.map((p) => p.partId)).toEqual(['d/frame', 'walls']);
+		expect(part(e, 'd/frame').stats).toMatchObject({ status: 'NoError', components: 1 });
 	});
 	test('a void opening cuts without inserts', () => {
 		const e = evaluate(withOpening(g3(), opening('hole', 'shell', 1, 1, 2, 0, 'void')));
