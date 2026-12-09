@@ -34,7 +34,19 @@ Atau tentukan interpreter Python / direktori khusus:
 node tooling/local-demo/launch.mjs --python D:\projects\sibambo\outputs\venvs\builder-v2\Scripts\python.exe --clients claude-code,codex
 ```
 
-Ketika siap, terminal menampilkan **`LOCAL DEMO READY`**, URL Editor (`http://localhost:5175`), direktori playground (`D:\projects\sibambo\playground`), dan lokasi rekaman sesi.
+Ketika siap, terminal menampilkan **`LOCAL DEMO READY`**, URL Editor (`http://localhost:5175`), direktori playground (`D:\projects\sibambo\playground`), lokasi rekaman sesi, dan folder brief SILABS (`Brief SILABS: …`, default `D:\projects\sibambo\outputs\silabs-briefs`; ubah dengan `--brief-root <dir>`).
+
+---
+
+## 2a. Onboarding SILABS
+
+Aplikasi onboarding (repo `silabs-generator` di sebelah repo ini) menanyakan cerita rumah, lokasi, dan program ruang, lalu menyimpan brief ke folder brief SILABS. Jalankan di terminal lain:
+
+```powershell
+cd ..\silabs-generator; bun install; bun run dev
+```
+
+Buka `http://127.0.0.1:5176`. Setelah owner menekan **Mulai desain**, agent membaca brief itu dengan tool `read_brief` (tanpa Editor pun bisa).
 
 ---
 
@@ -66,6 +78,9 @@ Launcher membuat file konfigurasi stabil dan bebas rahasia di `D:\projects\sibam
 
 - **Codex:**
   Salin isi `D:\projects\sibambo\playground\codex-mcp.toml.txt` ke konfigurasi Codex MCP Anda (`slot = "codex"`).
+
+- **Antigravity:**
+  Buka folder `D:\projects\sibambo\playground` sebagai workspace di Antigravity. Antigravity membaca `.agents\mcp_config.json` yang ditulis launcher (`slot = "antigravity"`); setujui server **`sibambo`** ketika diminta.
 
 > **Catatan `CLAUDE.md` / `AGENTS.md`:** Playground sengaja **tidak** berisi file prompt `CLAUDE.md` atau `AGENTS.md`. Jika ada di playground, launcher menampilkan peringatan dan **tidak menghapusnya**; sebaiknya pindahkan/hapus agar agent belajar penuh dari MCP `read_guide()`.
 
