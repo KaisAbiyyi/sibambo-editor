@@ -4,7 +4,7 @@
 //   node tooling/local-demo/launch.mjs [--run-root D:\...] [--playground D:\...] [--record-root D:\...]
 //                                      [--python <python.exe>] [--builder <repo>] [--project local-demo]
 //                                      [--brief-root D:\...] [--clients claude-code,codex,antigravity,other] [--no-record] [--allow-any-drive]
-//                                      [--rebuild] [--no-build] [--replace-task-owned] [--help]
+//                                      [--no-agent-permissions] [--rebuild] [--no-build] [--replace-task-owned] [--help]
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -43,6 +43,7 @@ Opsi:
   --allow-any-drive      Izinkan drive mana pun (aturan D: hanya untuk mesin owner; sama dengan env SIBAMBO_ALLOW_ANY_DRIVE=1)
                          Flag ini tidak memerlukan nilai.
   --no-record            Nonaktifkan perekaman sesi ke disk
+  --no-agent-permissions Lewati pembuatan atau pembaruan izin MCP Claude Code di playground (tanpa nilai)
   --clients <list>       Slot client aktif dipisah koma (default: claude-code,codex,antigravity,other)
   --project <id>         ID proyek demo (default: local-demo)
   --rebuild              Paksa rebuild produksi Editor
@@ -190,7 +191,11 @@ for (const [name, port] of Object.entries(PORTS)) {
   }
 }
 
-const playgroundSync = syncPlayground({ playground, clients, python, builder, runRoot, briefRoot, env: process.env });
+const playgroundSync = syncPlayground({
+  playground, clients, python, builder, runRoot, briefRoot,
+  agentPermissions: !flag('no-agent-permissions'),
+  env: process.env
+});
 for (const warn of playgroundSync.warnings) {
   console.warn(`\x1b[33m${warn}\x1b[0m`);
 }
