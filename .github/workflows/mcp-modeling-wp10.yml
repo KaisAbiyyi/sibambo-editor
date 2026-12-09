@@ -1,0 +1,52 @@
+name: MCP modeling WP10 CP10 guide examples
+# Executes every `json example:<name>` block of the Builder's add-on guide against a fresh Editor document
+# through the real authoring worker dispatcher (no LLM), and checks the guide's sizes and error coverage.
+# The Builder is pinned by exact SHA like the other cross-repository workflows. When the guide changes in the
+# Builder, bump EXPECTED_BUILDER_SHA to the commit that holds it (a guide change then runs CP10 here).
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cp10:
+    name: cp10 (${{ matrix.os }}, bun 1.4.4)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      EXPECTED_EDITOR_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      EXPECTED_BUILDER_SHA: 54f50da22df7d9ed60f20ea0a89cbbff18c5647b
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: editor
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: KaisAbiyyi/sibambo-bomc-builder
+          ref: 54f50da22df7d9ed60f20ea0a89cbbff18c5647b
+          path: builder
+          persist-credentials: false
+      - name: Exact source identities
+        shell: bash
+        run: |
+          test "$(git -C editor rev-parse HEAD)" = "$EXPECTED_EDITOR_SHA"
+          test "$(git -C builder rev-parse HEAD)" = "$EXPECTED_BUILDER_SHA"
+          echo "editor $(git -C editor rev-parse HEAD)"
+          echo "builder $(git -C builder rev-parse HEAD)"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.4'
+      - run: bun install --frozen-lockfile
+        working-directory: editor
+      - name: CP10 guide examples against a fresh Editor worker
+        shell: bash
+        working-directory: editor
+        env:
+          SIBAMBO_BUILDER_ROOT: ${{ github.workspace }}/builder
+        run: bun test ./apps/editor/unit/guide

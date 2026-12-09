@@ -388,3 +388,69 @@ main[data-app="editor"].is-loaded {
 @media (max-width: 480px) {
   .mcp-panel { inset: 30px 0 26px 0; width: 100vw; padding: 12px; }
 }
+/* Live draft controls stay outside the canonical scene and fit narrow viewports. */
+.draft-live-status { position: fixed; z-index: 35; top: 100px; left: 12px; width: min(480px, calc(100vw - 24px)); padding: 10px 12px; border: 1px solid var(--border, #d8dce2); border-radius: 8px; background: var(--background, #fff); color: var(--foreground, #20242a); box-shadow: 0 2px 12px #0002; font-size: 12px; }
+.draft-live-status p { margin: 4px 0; }
+.draft-live-status button { margin: 4px 6px 0 0; padding: 5px 8px; }
+
+.denah-panel {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	bottom: 8px;
+	z-index: 22;
+	display: flex;
+	flex-direction: column;
+	width: 40%;
+	min-width: 280px;
+	max-width: 560px;
+	border: 1px solid var(--color-border);
+	border-radius: 8px;
+	background: var(--color-surface);
+	box-shadow: 0 12px 32px rgba(29, 31, 36, 0.14);
+	overflow: hidden;
+}
+.denah-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-surface-subtle);
+	font-size: 11px;
+}
+.denah-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.denah-controls select,
+.denah-controls input {
+	height: 26px;
+	padding: 0 6px;
+	border: 1px solid var(--color-border);
+	border-radius: 5px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font-size: 11px;
+}
+.denah-controls input[type='number'] { width: 64px; }
+.denah-controls button {
+	height: 26px;
+	padding: 0 8px;
+	border: 1px solid var(--color-border);
+	border-radius: 5px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font-size: 11px;
+	font-weight: 600;
+}
+.denah-controls button:disabled { opacity: 0.45; cursor: not-allowed; }
+.denah-cut-label { display: flex; align-items: center; gap: 4px; color: var(--color-text-secondary); font-size: 10px; }
+.denah-status { margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--color-border-soft); font-size: 10px; }
+.denah-canvas { flex: 1; min-height: 0; display: grid; place-items: center; padding: 8px; background: #fff; overflow: hidden; }
+.denah-svg { display: block; width: 100%; height: 100%; }
+.denah-empty { padding: 16px; text-align: center; font-size: 11px; color: var(--color-text-muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+@media(max-width: 760px) {
+	.denah-panel { left: 8px; width: auto; min-width: 0; max-width: none; }
+}
