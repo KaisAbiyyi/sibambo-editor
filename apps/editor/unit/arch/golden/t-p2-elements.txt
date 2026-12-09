@@ -28,5 +28,16 @@ house/ground:living  space  frame module house/ground
   bounds x[-0.150,8.150] y[-0.150,7.150] z[-0.150,2.700]  placement t(0.000,0.000,0.000)
   faces 125  faces-with-children 125  tag -  visible yes
   materials "sib-default", "sib-door", "sib-frame", "sib-glass"
-  children none
+  child house/ground:bed-1 space "Kamar 1"
+  child house/ground:bed-2 space "Kamar 2"
+  child house/ground:door-a opening "door-a"
+  child house/ground:door-b opening "door-b"
+  child house/ground:floor slab "floor"
+  child house/ground:front opening "front"
+  child house/ground:living space "Ruang tamu"
+  child house/ground:part-a wall "part-a"
+  child house/ground:part-b wall "part-b"
+  child house/ground:shell wall "shell"
+  child house/ground:win-e opening "win-e"
+  child house/ground:win-w opening "win-w"
 "nope"  not found
