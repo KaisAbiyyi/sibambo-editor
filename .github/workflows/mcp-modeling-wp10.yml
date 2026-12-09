@@ -19,7 +19,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     env:
       EXPECTED_EDITOR_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      EXPECTED_BUILDER_SHA: ca71cba2f8691779c1f3d14e6fe9a92ec5ed17d5
+      EXPECTED_BUILDER_SHA: 54f50da22df7d9ed60f20ea0a89cbbff18c5647b
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: KaisAbiyyi/sibambo-bomc-builder
-          ref: ca71cba2f8691779c1f3d14e6fe9a92ec5ed17d5
+          ref: 54f50da22df7d9ed60f20ea0a89cbbff18c5647b
           path: builder
           persist-credentials: false
       - name: Exact source identities
