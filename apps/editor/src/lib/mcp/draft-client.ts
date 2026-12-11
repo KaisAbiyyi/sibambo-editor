@@ -34,6 +34,10 @@ export class DraftClient {
     this.worker.onmessage = ({ data }) => { const waiter = this.waiters.get(data.id); this.waiters.delete(data.id); if (data.error) waiter?.reject(Error(data.error)); else waiter?.resolve(data); };
     this.worker.onerror = () => this.fatal('Worker validasi draft gagal. Model terakhir tetap dipertahankan.');
     document.addEventListener('visibilitychange', this.visibility);
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', this.onOnline);
+      window.addEventListener('offline', this.onOffline);
+    }
     void this.connect();
   }
   private emit() { this.options.changed({ ...this.status }, this.state); }
@@ -137,10 +141,33 @@ export class DraftClient {
     this.status.phase = 'paused'; this.status.error = 'Urutan/hash draft tidak cocok. Menunggu snapshot tervalidasi; model terakhir dipertahankan.';
     this.send({ type: 'RESYNC' }); this.emit();
   }
+  private onOffline = () => {
+    if (this.disposed || this.status.phase === 'error') return;
+    window.clearTimeout(this.retry); window.clearInterval(this.heartbeat);
+    this.generation++; this.messageGeneration++; this.queue = []; this.queuedBytes = 0; this.needsSnapshot = true;
+    const socket = this.socket; this.socket = null;
+    try { socket?.close(); } catch { /* already closed */ }
+    this.status.phase = 'reconnecting';
+    this.status.error = 'Koneksi jaringan terputus (offline); menunggu sambungan kembali.';
+    this.status.idleExpiresAt = Date.now() + 1800_000;
+    this.emit();
+  };
+  private onOnline = () => {
+    if (this.disposed || this.status.phase === 'error') return;
+    if (this.status.phase === 'reconnecting' || this.status.phase === 'paused' || !this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      this.reconnectNow();
+    }
+  };
   private reconnect() {
     window.clearInterval(this.heartbeat); this.messageGeneration++; this.queue = []; this.queuedBytes = 0; this.needsSnapshot = true;
-    this.status.phase = 'reconnecting'; this.status.error = 'Sambungan terputus. Draft terakhir tetap ada di tab ini.';
     this.status.idleExpiresAt = Date.now() + 1800_000;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.status.phase = 'reconnecting';
+      this.status.error = 'Koneksi jaringan terputus (offline); menunggu sambungan kembali.';
+      this.emit();
+      return;
+    }
+    this.status.phase = 'reconnecting'; this.status.error = 'Sambungan terputus. Draft terakhir tetap ada di tab ini.';
     if (++this.attempts > 6) { this.fatal('Batas percobaan sambungan tercapai. Pilih Sambungkan ulang; model terakhir dipertahankan.'); return; }
     this.emit();
     const delay = Math.min(8000, 500 * 2 ** (this.attempts - 1)) * (.5 + Math.random());
@@ -156,7 +183,12 @@ export class DraftClient {
   private fatal(error: string) { this.status.phase = 'error'; this.status.error = error; this.emit(); this.generation++; this.socket?.close(); window.clearTimeout(this.retry); window.clearInterval(this.heartbeat); }
   dispose() {
     this.disposed = true; this.generation++; this.messageGeneration++; window.clearTimeout(this.retry); window.clearInterval(this.heartbeat);
-    document.removeEventListener('visibilitychange', this.visibility); this.socket?.close(); this.client.dispose(); this.worker.terminate();
+    document.removeEventListener('visibilitychange', this.visibility);
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('online', this.onOnline);
+      window.removeEventListener('offline', this.onOffline);
+    }
+    this.socket?.close(); this.client.dispose(); this.worker.terminate();
     for (const waiter of this.waiters.values()) waiter.reject(Error('DRAFT_DISPOSED')); this.waiters.clear(); this.queue = [];
   }
 }

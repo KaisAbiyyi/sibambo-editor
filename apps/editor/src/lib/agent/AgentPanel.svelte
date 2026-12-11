@@ -39,6 +39,7 @@
       const view = await connection.session();
       if (disposed) return;
       session = view;
+      errorText = '';
       onAvailable?.(!!view.localDemo);
     } catch (cause) {
       if (disposed) return;
@@ -79,7 +80,12 @@
     return new Date(at).toLocaleTimeString('id-ID', { hour12: false });
   }
 
-  onMount(() => { void refresh(); });
+  const handleOnline = () => { if (!disposed) void refresh(); };
+  onMount(() => {
+    void refresh();
+    window.addEventListener('online', handleOnline);
+    return () => { window.removeEventListener('online', handleOnline); };
+  });
   $effect(() => {
     if (open) {
       void refresh();

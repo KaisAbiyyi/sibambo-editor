@@ -27,6 +27,11 @@ type SocketLike = {
 	onerror: ((event: unknown) => void) | null;
 };
 
+export type AgentLinkNetwork = {
+	isOnline(): boolean;
+	subscribe(onOnline: () => void, onOffline: () => void): () => void;
+};
+
 export type AgentLinkOptions = {
 	projectId: string;
 	csrf: string;
@@ -39,9 +44,27 @@ export type AgentLinkOptions = {
 	setTimer?: (callback: () => void, ms: number) => unknown;
 	clearTimer?: (handle: unknown) => void;
 	now?: () => number;
+	network?: AgentLinkNetwork;
 };
 
 const OPEN = 1;
+
+function defaultNetwork(): AgentLinkNetwork {
+	if (typeof window === 'undefined') {
+		return { isOnline: () => true, subscribe: () => () => {} };
+	}
+	return {
+		isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
+		subscribe: (onOnline, onOffline) => {
+			window.addEventListener('online', onOnline);
+			window.addEventListener('offline', onOffline);
+			return () => {
+				window.removeEventListener('online', onOnline);
+				window.removeEventListener('offline', onOffline);
+			};
+		}
+	};
+}
 
 /** Derive the agent socket URL from the session's loopback draft URL (`/draft` → `/agent`). */
 export function agentUrlFromDraftUrl(draftUrl: string): string {
@@ -115,6 +138,8 @@ export class AgentLink {
 	private readonly options: AgentLinkOptions;
 	private readonly tickets: NonNullable<AgentLinkOptions['tickets']>;
 	private readonly ownsTickets: boolean;
+	private readonly network: AgentLinkNetwork;
+	private readonly unlistenNetwork: () => void;
 	private socket: SocketLike | null = null;
 	private generation = 0;
 	private attempts = 0;
@@ -130,7 +155,10 @@ export class AgentLink {
 		this.options = options;
 		this.ownsTickets = !options.tickets;
 		this.tickets = options.tickets ?? new McpConnection();
-		void this.connect(false);
+		this.network = options.network ?? defaultNetwork();
+		this.unlistenNetwork = this.network.subscribe(() => this.handleOnline(), () => this.handleOffline());
+		if (this.network.isOnline()) void this.connect(false);
+		else this.update({ phase: 'reconnecting', error: 'Koneksi jaringan terputus (offline); menunggu sambungan kembali.' });
 	}
 
 	get status(): AgentLinkStatus { return this.statusValue; }
@@ -139,6 +167,7 @@ export class AgentLink {
 	dispose(): void {
 		this.stopped = true;
 		this.generation += 1;
+		this.unlistenNetwork();
 		this.clearRetry();
 		this.queue = [];
 		const socket = this.socket;
@@ -237,6 +266,7 @@ export class AgentLink {
 	private supersede() {
 		this.stopped = true;
 		this.generation += 1;
+		this.unlistenNetwork();
 		this.clearRetry();
 		this.queue = [];
 		const socket = this.socket;
@@ -248,8 +278,32 @@ export class AgentLink {
 	private fail(message: string) {
 		this.stopped = true;
 		this.generation += 1;
+		this.unlistenNetwork();
 		this.clearRetry();
 		this.update({ phase: 'error', error: message });
+	}
+
+	private handleOffline() {
+		if (this.stopped) return;
+		this.generation += 1;
+		this.clearRetry();
+		this.queue = [];
+		const socket = this.socket;
+		this.socket = null;
+		try { socket?.close(1000, 'network offline'); } catch { /* already closed */ }
+		this.update({ phase: 'reconnecting', error: 'Koneksi jaringan terputus (offline); menunggu sambungan kembali.' });
+	}
+
+	private handleOnline() {
+		if (this.stopped) return;
+		if (this.socket && this.socket.readyState === OPEN && this.statusValue.phase === 'connected') return;
+		this.generation += 1;
+		const stale = this.socket;
+		this.socket = null;
+		try { stale?.close(1000, 'reconnecting online'); } catch { /* already closed */ }
+		this.clearRetry();
+		this.attempts = 0;
+		void this.connect(true);
 	}
 
 	private scheduleReconnect() {
@@ -257,6 +311,10 @@ export class AgentLink {
 		this.clearRetry();
 		// Calls from the dead socket cannot be answered; the relay already reports EDITOR_OFFLINE.
 		this.queue = [];
+		if (!this.network.isOnline()) {
+			this.update({ phase: 'reconnecting', error: 'Koneksi jaringan terputus (offline); menunggu sambungan kembali.' });
+			return;
+		}
 		const delay = RECONNECT_DELAYS_MS[Math.min(this.attempts, RECONNECT_DELAYS_MS.length - 1)]!;
 		this.attempts += 1;
 		this.update({ phase: 'reconnecting', error: 'Sambungan relay terputus; mencoba lagi.' });

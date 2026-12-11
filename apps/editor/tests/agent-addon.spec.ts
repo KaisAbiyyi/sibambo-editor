@@ -237,6 +237,16 @@ test.describe('WP12 production local demo through the scripted Builder relay', (
 		}
 	});
 
+	test('SE-05 offline -> online auto-reconnects agent add-on without manual re-link', async () => {
+		await expect(agent(page)).toHaveAttribute('data-agent-status', 'connected');
+		await context!.setOffline(true);
+		await expect(agent(page)).toHaveAttribute('data-agent-status', 'reconnecting');
+		await context!.setOffline(false);
+		await expect(agent(page)).toHaveAttribute('data-agent-status', 'connected');
+		await expect(agent(page).getByRole('status')).toContainText('Relay: connected');
+		expect(await textScene()).toContain(room.moduleId);
+	});
+
 	for (const [name, make] of [['G1', g1], ['G4', g4], ['G8', g8]] as const) {
 		for (const sample of [1, 2]) {
 			test('G10 Chromium ' + name + ' fresh kernel ' + sample + ' matches the CP5 pin', async ({}, testInfo) => {
