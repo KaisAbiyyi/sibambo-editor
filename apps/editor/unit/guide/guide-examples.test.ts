@@ -20,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const BUILDER_ROOT = resolve(process.env.SIBAMBO_BUILDER_ROOT ?? join(here, '../../../../../sibambo-bomc-builder'));
 const GUIDE_DIR = join(BUILDER_ROOT, 'service/guide/addon');
 
-const TOPICS = ['index', 'quickstart', 'walls', 'openings', 'slabs', 'spaces', 'perception', 'editing', 'freeform', 'errors', 'recipes'];
+const TOPICS = ['index', 'quickstart', 'walls', 'openings', 'slabs', 'spaces', 'perception', 'editing', 'freeform', 'errors', 'recipes', 'brief'];
 const GUIDE_TOOLS = new Set(['describe_scene', 'describe_element', 'query_region', 'measure', 'check_model', 'get_floor_plan', 'edit_model', 'model_ops', 'undo']);
 const WRITE_TOOLS = new Set(['edit_model', 'model_ops', 'undo']);
 
@@ -71,7 +71,7 @@ function substitute(value: unknown, saved: Map<string, unknown>): unknown {
 }
 
 describe('WP10 / CP10 — guide files', () => {
-	test('the Builder guide directory exists and holds exactly the eleven C16 topics', () => {
+	test('the Builder guide directory exists and holds exactly the twelve C16 topics', () => {
 		expect(existsSync(GUIDE_DIR), `Builder guide not found at ${GUIDE_DIR}; set SIBAMBO_BUILDER_ROOT`).toBe(true);
 		expect(readdirSync(GUIDE_DIR).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort()).toEqual([...TOPICS].sort());
 	});
@@ -80,7 +80,7 @@ describe('WP10 / CP10 — guide files', () => {
 		for (const topic of TOPICS) expect(Buffer.byteLength(readTopic(topic), 'utf8')).toBeLessThanOrEqual(topic === 'index' ? 2048 : 8192);
 		const index = readTopic('index');
 		for (const topic of TOPICS.filter((t) => t !== 'index')) expect(index).toContain(`| ${topic} |`);
-		for (const tool of [...GUIDE_TOOLS, 'read_guide']) expect(index).toContain(tool);
+		for (const tool of [...GUIDE_TOOLS, 'read_guide', 'read_brief']) expect(index).toContain(tool);
 	});
 
 	test('example blocks are well-formed, uniquely named, and use only guide tools', () => {
@@ -93,6 +93,7 @@ describe('WP10 / CP10 — guide files', () => {
 			}
 		}
 		expect(names.size).toBeGreaterThanOrEqual(25);
+		expect(examplesOf('brief')).toEqual([]);
 	});
 
 	test('recipes holds ≥ 3 runnable edit_model and ≥ 2 runnable model_ops examples; freeform has model_ops examples', () => {

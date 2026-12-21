@@ -6,6 +6,7 @@ import {
 	assertExportPathAllowed,
 	assertNotCDrive,
 	cleanupDiscoveryOnStop,
+	DEFAULT_BRIEF_ROOT_WIN,
 	defaultLocalDemoPaths,
 	DEFAULT_PLAYGROUND_WIN,
 	DEFAULT_PYTHON_WIN,
@@ -46,6 +47,7 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 		withWorkspaceTmp((dir) => {
 			const playground = path.join(dir, 'playground');
 			const runRoot = path.join(dir, 'run-root');
+			const briefRoot = path.join(dir, 'briefs');
 			const builder = path.join(dir, 'builder');
 			const python = path.join(dir, 'venv', 'python.exe');
 			const existingOther = path.join(playground, 'notes.txt');
@@ -57,7 +59,8 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 				clients: ['claude-code', 'codex', 'other'],
 				python,
 				builder,
-				runRoot
+				runRoot,
+				briefRoot
 			});
 			expect(first.warnings).toEqual([]);
 			expect(first.written).toHaveLength(2);
@@ -78,6 +81,7 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 					PYTHONPATH: builder,
 					PYTHONDONTWRITEBYTECODE: '1',
 					SIBAMBO_LOCAL_RUN_ROOT: runRoot,
+					SIBAMBO_BRIEF_ROOT: briefRoot,
 					SIBAMBO_CLIENT_SLOT: 'claude-code'
 				}
 			});
@@ -101,7 +105,8 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 				clients: ['claude-code', 'codex'],
 				python,
 				builder,
-				runRoot
+				runRoot,
+				briefRoot
 			});
 			expect(second.written).toEqual([]);
 			expect(second.unchanged).toHaveLength(2);
@@ -185,6 +190,7 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 			runRoot: DEFAULT_RUN_ROOT_WIN,
 			playground: DEFAULT_PLAYGROUND_WIN,
 			recordRoot: DEFAULT_RECORD_ROOT_WIN,
+			briefRoot: DEFAULT_BRIEF_ROOT_WIN,
 			python: DEFAULT_PYTHON_WIN
 		});
 		expect(Object.values(strict).every((value) => !value.startsWith('C:'))).toBe(true);
@@ -192,6 +198,7 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 			runRoot: 'C:\\Users\\x\\sibambo\\scratch\\local-demo-run',
 			playground: 'C:\\Users\\x\\sibambo\\playground',
 			recordRoot: 'C:\\Users\\x\\sibambo\\outputs\\mcp-sessions',
+			briefRoot: 'C:\\Users\\x\\sibambo\\outputs\\silabs-briefs',
 			python: 'C:\\Users\\x\\sibambo\\outputs\\venvs\\builder-v2\\Scripts\\python.exe'
 		});
 		const linux = { platform: 'linux', editorRoot: '/workspace/sibambo-editor' };
@@ -242,7 +249,8 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 				clients: ['claude-code', 'codex'],
 				python: 'D:\\venv\\python.exe',
 				builder: 'D:\\builder',
-				runRoot
+				runRoot,
+				briefRoot: path.join(dir, 'briefs')
 			});
 			expect(res.warnings).toHaveLength(2);
 			expect(res.warnings[0]).toContain('CLAUDE.md');
@@ -264,7 +272,8 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 				clients: ['claude-code', 'codex'],
 				python: 'D:\\venv\\python.exe',
 				builder: 'D:\\builder',
-				runRoot
+				runRoot,
+				briefRoot: path.join(dir, 'briefs')
 			});
 
 			const bridgeClaude = path.join(runRoot, 'private', 'bridge-claude-code.json');

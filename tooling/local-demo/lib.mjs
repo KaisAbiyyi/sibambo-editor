@@ -5,7 +5,8 @@ export const DEFAULT_RUN_ROOT_WIN = 'D:\\projects\\sibambo\\scratch\\local-demo-
 export const DEFAULT_PLAYGROUND_WIN = 'D:\\projects\\sibambo\\playground';
 export const DEFAULT_RECORD_ROOT_WIN = 'D:\\projects\\sibambo\\outputs\\mcp-sessions';
 export const DEFAULT_PYTHON_WIN = 'D:\\projects\\sibambo\\outputs\\venvs\\builder-v2\\Scripts\\python.exe';
-export const SUPPORTED_CLIENTS = ['claude-code', 'codex', 'other'];
+export const DEFAULT_BRIEF_ROOT_WIN = 'D:\\projects\\sibambo\\outputs\\silabs-briefs';
+export const SUPPORTED_CLIENTS = ['claude-code', 'codex', 'antigravity', 'other'];
 
 const DRIVE_OVERRIDE_HINT =
   ' — set SIBAMBO_ALLOW_ANY_DRIVE=1 (or launcher --allow-any-drive) on a machine where this rule does not apply';
@@ -58,6 +59,7 @@ export function defaultLocalDemoPaths({ platform = process.platform, allowAnyDri
       runRoot: path.join(editorRoot, '.local-demo-run'),
       playground: path.join(editorRoot, '.local-demo-playground'),
       recordRoot: path.join(editorRoot, '.local-demo-sessions'),
+      briefRoot: path.join(editorRoot, '..', 'outputs', 'silabs-briefs'),
       python: ''
     };
   }
@@ -66,6 +68,7 @@ export function defaultLocalDemoPaths({ platform = process.platform, allowAnyDri
       runRoot: DEFAULT_RUN_ROOT_WIN,
       playground: DEFAULT_PLAYGROUND_WIN,
       recordRoot: DEFAULT_RECORD_ROOT_WIN,
+      briefRoot: DEFAULT_BRIEF_ROOT_WIN,
       python: DEFAULT_PYTHON_WIN
     };
   }
@@ -74,6 +77,7 @@ export function defaultLocalDemoPaths({ platform = process.platform, allowAnyDri
     runRoot: path.win32.join(ws, 'scratch', 'local-demo-run'),
     playground: path.win32.join(ws, 'playground'),
     recordRoot: path.win32.join(ws, 'outputs', 'mcp-sessions'),
+    briefRoot: path.win32.join(ws, 'outputs', 'silabs-briefs'),
     python: path.win32.join(ws, 'outputs', 'venvs', 'builder-v2', 'Scripts', 'python.exe')
   };
 }
@@ -107,7 +111,7 @@ export function parseClients(raw = SUPPORTED_CLIENTS.join(',')) {
   return unique;
 }
 
-export function buildClaudeMcpConfig({ python, builder, runRoot }) {
+export function buildClaudeMcpConfig({ python, builder, runRoot, briefRoot }) {
   return {
     mcpServers: {
       sibambo: {
@@ -118,6 +122,7 @@ export function buildClaudeMcpConfig({ python, builder, runRoot }) {
           PYTHONPATH: builder,
           PYTHONDONTWRITEBYTECODE: '1',
           SIBAMBO_LOCAL_RUN_ROOT: runRoot,
+          SIBAMBO_BRIEF_ROOT: briefRoot,
           SIBAMBO_CLIENT_SLOT: 'claude-code'
         }
       }
@@ -129,7 +134,7 @@ function tomlStr(value) {
   return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
-export function buildCodexMcpToml({ python, builder, runRoot }) {
+export function buildCodexMcpToml({ python, builder, runRoot, briefRoot }) {
   return [
     '# Snippet konfigurasi Codex MCP (loopback add-on Sibambo, tanpa rahasia)',
     '[mcp_servers.sibambo]',
@@ -140,9 +145,29 @@ export function buildCodexMcpToml({ python, builder, runRoot }) {
     `PYTHONPATH = ${tomlStr(builder)}`,
     'PYTHONDONTWRITEBYTECODE = "1"',
     `SIBAMBO_LOCAL_RUN_ROOT = ${tomlStr(runRoot)}`,
+    `SIBAMBO_BRIEF_ROOT = ${tomlStr(briefRoot)}`,
     'SIBAMBO_CLIENT_SLOT = "codex"',
     ''
   ].join('\n');
+}
+
+/** Antigravity workspace registration (`.agents/mcp_config.json`); no `type` key. */
+export function buildAntigravityMcpConfig({ python, builder, runRoot, briefRoot }) {
+  return {
+    mcpServers: {
+      sibambo: {
+        command: python,
+        args: ['-m', 'service.stdio_bridge'],
+        env: {
+          PYTHONPATH: builder,
+          PYTHONDONTWRITEBYTECODE: '1',
+          SIBAMBO_LOCAL_RUN_ROOT: runRoot,
+          SIBAMBO_BRIEF_ROOT: briefRoot,
+          SIBAMBO_CLIENT_SLOT: 'antigravity'
+        }
+      }
+    }
+  };
 }
 
 function writeIfChanged(filePath, content) {
@@ -158,10 +183,12 @@ function writeIfChanged(filePath, content) {
  * Writes secret-free client MCP registrations into `playground`, never modifying
  * other files, and warns (without deleting) if `CLAUDE.md` or `AGENTS.md` exists.
  */
-export function syncPlayground({ playground, clients, python, builder, runRoot, platform = process.platform, env = process.env }) {
+export function syncPlayground({ playground, clients, python, builder, runRoot, briefRoot, platform = process.platform, env = process.env }) {
   assertNotCDrive(playground, '--playground', platform, env);
   assertNotCDrive(runRoot, '--run-root', platform, env);
+  assertNotCDrive(briefRoot, '--brief-root', platform, env);
   fs.mkdirSync(playground, { recursive: true });
+  fs.mkdirSync(briefRoot, { recursive: true });
 
   const written = [];
   const unchanged = [];
@@ -172,11 +199,15 @@ export function syncPlayground({ playground, clients, python, builder, runRoot, 
   };
 
   if (clients.includes('claude-code')) {
-    const cfg = JSON.stringify(buildClaudeMcpConfig({ python, builder, runRoot }), null, 2) + '\n';
+    const cfg = JSON.stringify(buildClaudeMcpConfig({ python, builder, runRoot, briefRoot }), null, 2) + '\n';
     update('.mcp.json', cfg);
   }
   if (clients.includes('codex')) {
-    update('codex-mcp.toml.txt', buildCodexMcpToml({ python, builder, runRoot }));
+    update('codex-mcp.toml.txt', buildCodexMcpToml({ python, builder, runRoot, briefRoot }));
+  }
+  if (clients.includes('antigravity')) {
+    fs.mkdirSync(path.join(playground, '.agents'), { recursive: true });
+    update(path.join('.agents', 'mcp_config.json'), JSON.stringify(buildAntigravityMcpConfig({ python, builder, runRoot, briefRoot }), null, 2) + '\n');
   }
 
   const warnings = [];

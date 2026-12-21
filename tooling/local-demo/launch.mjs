@@ -3,7 +3,7 @@
 // local relay service, the Editor, per-slot loopback bridges, and secret-free playground registrations.
 //   node tooling/local-demo/launch.mjs [--run-root D:\...] [--playground D:\...] [--record-root D:\...]
 //                                      [--python <python.exe>] [--builder <repo>] [--project local-demo]
-//                                      [--clients claude-code,codex,other] [--no-record] [--allow-any-drive]
+//                                      [--brief-root D:\...] [--clients claude-code,codex,antigravity,other] [--no-record] [--allow-any-drive]
 //                                      [--rebuild] [--no-build] [--replace-task-owned] [--help]
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import {
   allowAnyDrive,
   assertNotCDrive,
+  DEFAULT_BRIEF_ROOT_WIN,
   cleanupDiscoveryOnStop,
   defaultLocalDemoPaths,
   DEFAULT_PLAYGROUND_WIN,
@@ -38,10 +39,11 @@ Opsi:
   --run-root <dir>       Direktori state/rahasia loopback (default Win: ${DEFAULT_RUN_ROOT_WIN}; dilarang C: kecuali --allow-any-drive)
   --playground <dir>     Direktori kerja agent & registrasi MCP bebas-rahasia (default Win: ${DEFAULT_PLAYGROUND_WIN}; dilarang C: kecuali --allow-any-drive)
   --record-root <dir>    Direktori rekaman JSONL (default Win: ${DEFAULT_RECORD_ROOT_WIN}; dilarang C: kecuali --allow-any-drive)
+  --brief-root <dir>     Direktori brief SILABS yang dibaca read_brief (default Win: ${DEFAULT_BRIEF_ROOT_WIN}; dilarang C: kecuali --allow-any-drive)
   --allow-any-drive      Izinkan drive mana pun (aturan D: hanya untuk mesin owner; sama dengan env SIBAMBO_ALLOW_ANY_DRIVE=1)
                          Flag ini tidak memerlukan nilai.
   --no-record            Nonaktifkan perekaman sesi ke disk
-  --clients <list>       Slot client aktif dipisah koma (default: claude-code,codex,other)
+  --clients <list>       Slot client aktif dipisah koma (default: claude-code,codex,antigravity,other)
   --project <id>         ID proyek demo (default: local-demo)
   --rebuild              Paksa rebuild produksi Editor
   --no-build             Lewati build Editor (gunakan build yang sudah ada)
@@ -84,7 +86,7 @@ if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(project)) fail('invalid --project')
 
 let clients;
 try {
-  clients = parseClients(opt('clients', 'claude-code,codex,other'));
+  clients = parseClients(opt('clients', 'claude-code,codex,antigravity,other'));
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
@@ -97,10 +99,12 @@ const defaults = defaultLocalDemoPaths({ platform: process.platform, allowAnyDri
 const rawRunRoot = opt('run-root', defaults.runRoot);
 const rawPlayground = opt('playground', defaults.playground);
 const rawRecordRoot = opt('record-root', defaults.recordRoot);
+const rawBriefRoot = opt('brief-root', defaults.briefRoot);
 
 try {
   assertNotCDrive(rawRunRoot, '--run-root');
   assertNotCDrive(rawPlayground, '--playground');
+  assertNotCDrive(rawBriefRoot, '--brief-root');
   if (!noRecord) assertNotCDrive(rawRecordRoot, '--record-root');
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
@@ -109,6 +113,7 @@ try {
 const runRoot = path.resolve(rawRunRoot);
 const playground = path.resolve(rawPlayground);
 const recordRoot = path.resolve(rawRecordRoot);
+const briefRoot = path.resolve(rawBriefRoot);
 const builder = path.resolve(opt('builder', path.join(editorRoot, '..', 'sibambo-bomc-builder')));
 const python = resolvePythonInterpreter({
   pythonFlag: typeof args.get('python') === 'string' ? args.get('python') : undefined,
@@ -185,7 +190,7 @@ for (const [name, port] of Object.entries(PORTS)) {
   }
 }
 
-const playgroundSync = syncPlayground({ playground, clients, python, builder, runRoot, env: process.env });
+const playgroundSync = syncPlayground({ playground, clients, python, builder, runRoot, briefRoot, env: process.env });
 for (const warn of playgroundSync.warnings) {
   console.warn(`\x1b[33m${warn}\x1b[0m`);
 }
@@ -334,7 +339,7 @@ for (let i = 0; ; i++) {
 fs.writeFileSync(ledgerFile, JSON.stringify({ launcher: process.pid, service: service.pid, editor: editor.pid }));
 
 const manifest = JSON.parse(fs.readFileSync(path.join(runRoot, 'manifest.json'), 'utf8'));
-const claudeGlobalCmd = `claude mcp add --scope user sibambo -e PYTHONPATH="${builder}" -e PYTHONDONTWRITEBYTECODE=1 -e SIBAMBO_LOCAL_RUN_ROOT="${runRoot}" -e SIBAMBO_CLIENT_SLOT=claude-code -- "${python}" -m service.stdio_bridge`;
+const claudeGlobalCmd = `claude mcp add --scope user sibambo -e PYTHONPATH="${builder}" -e PYTHONDONTWRITEBYTECODE=1 -e SIBAMBO_LOCAL_RUN_ROOT="${runRoot}" -e SIBAMBO_BRIEF_ROOT="${briefRoot}" -e SIBAMBO_CLIENT_SLOT=claude-code -- "${python}" -m service.stdio_bridge`;
 
 console.log(`
 LOCAL DEMO READY  (loopback only · tanpa Auth0 · inferensi Claude/Codex tetap cloud-hosted)
@@ -344,6 +349,7 @@ LOCAL DEMO READY  (loopback only · tanpa Auth0 · inferensi Claude/Codex tetap 
   Codex       lihat ${path.join(playground, 'codex-mcp.toml.txt')}
   Global opt  ${claudeGlobalCmd}
   Recorder    ${noRecord ? 'disabled (--no-record)' : recordRoot}
+  Brief SILABS: ${briefRoot}
   Storage     ${allowAny ? 'any drive (SIBAMBO_ALLOW_ANY_DRIVE=1)' : 'owner D: rule (default)'}
   Sessions    node tooling/local-demo/sessions.mjs list${noRecord ? '' : ` --record-root "${recordRoot}"`}
   Logs        ${path.join(runRoot, 'logs')}
