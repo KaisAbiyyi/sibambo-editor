@@ -197,8 +197,11 @@ export type InsertPart = { kind: InsertKind; solid: Solid; materialId: string };
 /** Frame width `fw` of an opening in a wall of thickness `t` (contract C8). */
 export const frameWidth = (width: number, height: number, t: number) => Math.min(0.045, width / 12, height / 12, t / 4);
 
+/** Clearance between a closed door leaf and its frame (jambs and head), metres. */
+export const DOOR_GAP = 0.003;
+
 /**
- * Insert parts of one opening (door: frame + leaf, window: frame + glazing, void: none). Frame boxes are
+ * Insert parts of one opening (door: frame + leaf (leaf closed in the frame), window: frame + glazing, void: none). Frame boxes are
  * unioned into one part; every part is tagged through `tagFor(kind)`. Returned solids are owned by the caller.
  */
 export function openingInserts(kernel: Kernel, placement: OpeningPlacement, tagFor: (kind: InsertKind) => number): InsertPart[] {
@@ -222,11 +225,13 @@ export function openingInserts(kernel: Kernel, placement: OpeningPlacement, tagF
 		} else {
 			const swing = opening.swing ?? { hinge: 'start', side: 'left' };
 			const thickness = Math.min(0.035, 0.75 * fw);
-			const length = opening.width - 2 * fw;
-			const hingeX = swing.hinge === 'start' ? x0 + fw : x1 - fw;
-			const [lx0, lx1] = swing.hinge === 'start' ? [hingeX, hingeX + thickness] : [hingeX - thickness, hingeX];
-			const [ly0, ly1] = swing.side === 'left' ? [s.yL, s.yL + length] : [s.yR - length, s.yR];
-			parts.push({ kind: 'leaf', solid: box(lx0, lx1, ly0, ly1, zBottom, zTop - fw, 'leaf'), materialId: 'sib-door' });
+			const [ly0, ly1] = swing.side === 'left' ? [s.yL - thickness, s.yL] : [s.yR, s.yR + thickness];
+			const lx0 = x0 + fw + DOOR_GAP;
+			const lx1 = x1 - fw - DOOR_GAP;
+			const lz1 = zTop - fw - DOOR_GAP;
+			if (lx1 - lx0 >= 0.001 && lz1 - zBottom >= 0.001) {
+				parts.push({ kind: 'leaf', solid: box(lx0, lx1, ly0, ly1, zBottom, lz1, 'leaf'), materialId: 'sib-door' });
+			}
 		}
 		return parts;
 	} catch (error) {
