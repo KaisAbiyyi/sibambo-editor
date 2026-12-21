@@ -270,6 +270,8 @@ export class ModelingController {
 				selection: ModelSelection;
 				points: AuthoringPoint[];
 				edges: { start: AuthoringPoint; end: AuthoringPoint }[];
+				/** Set on faces of a managed child: the container a box selection picks instead. */
+				managedBy?: string;
 			}[] = [];
 		const flat = contextGraph(graph, this.state.path, true),
 			mesh = flat.meshes[0];
@@ -311,6 +313,7 @@ export class ModelingController {
 								selection: { type: 'face', id: face.id },
 								points: [face.outer, ...face.holes].flat().map((v) => xyz(mesh, v)),
 								edges: meshEdges({ ...mesh, faces: [face] }),
+								managedBy: child.id,
 							});
 						}
 					}
@@ -511,7 +514,10 @@ export class ModelingController {
 				}
 				return true;
 			};
-			for (const target of this.targets(graph)) {
+			// Edits act on the active context, so a box picks a managed module as its container, never as loose faces.
+			const targets = this.targets(graph);
+			for (const target of targets) {
+				if (target.managedBy) continue;
 				const points = target.points
 					.map((p) => viewport.projectWorldToScreen(p))
 					.filter((p): p is NonNullable<typeof p> => p !== null);
@@ -535,8 +541,11 @@ export class ModelingController {
 					[x0, y1],
 					[x1, y1],
 				]) {
-					const face = this.pick(x!, y!);
-					if (face && !picked.some((s) => key(s) === key(face))) picked.push(face);
+					const hit = this.pick(x!, y!);
+					if (!hit) continue;
+					const container = targets.find((t) => t.managedBy && key(t.selection) === key(hit))?.managedBy;
+					const selected: ModelSelection = container ? { type: 'instance', id: container } : hit;
+					if (!picked.some((s) => key(s) === key(selected))) picked.push(selected);
 				}
 			}
 		} else {

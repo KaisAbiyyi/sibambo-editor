@@ -12,6 +12,7 @@ import type { PreparedSceneViewport } from '@sibambo/viewport';
 import { readManaged } from '../../src/lib/arch/managed.js';
 import { createKernel } from '../../src/lib/arch/kernel.js';
 import { readScene, worldZUp } from '../../src/lib/arch/read-model.js';
+import { buildModelEdit } from '../../src/lib/authoring/model.js';
 import { ModelingController } from '../../src/lib/authoring/model-tools.js';
 import type { AuthoringCheckpoint } from '../../src/lib/authoring/protocol.js';
 import { AgentHarness, newDocument } from './fixtures/agent-harness.js';
@@ -260,5 +261,38 @@ describe('O-4 managed module selection, drill-down isolation & MCP perception', 
 			name: 'win-w',
 			hostWallId: 'shell'
 		});
+	});
+
+	test('box selection picks the managed container only, so the owner can still move or erase the house', async () => {
+		const harness = await newDocument();
+		await harness.addModule(lHouse());
+		const container = harness.containerOf('house/ground');
+		const { controller, viewport, dispose } = createViewportForGraph(harness);
+		const event = (clientX: number, clientY: number) => ({ clientX, clientY, button: 0, shiftKey: false, ctrlKey: false, metaKey: false }) as PointerEvent;
+		const drag = (x0: number, y0: number, x1: number, y1: number) => {
+			controller.down(event(x0, y0));
+			controller.up(event(x1, y1));
+		};
+
+		try {
+			// Window (left to right) around the whole house, then crossing (right to left).
+			drag(-1000, -1000, 2000, 2000);
+			expect(controller.state.selection).toEqual([{ type: 'instance', id: container }]);
+			drag(2000, 2000, -1000, -1000);
+			expect(controller.state.selection).toEqual([{ type: 'instance', id: container }]);
+			// A small crossing box whose corners land inside one wall face must not add that face either.
+			const wall = viewport.projectWorldToScreen([-0.15, 1.5, -2.0]);
+			drag(wall.x + 4, wall.y + 4, wall.x - 4, wall.y - 4);
+			expect(controller.state.selection).toEqual([{ type: 'instance', id: container }]);
+
+			const graph = harness.graph();
+			for (const action of [
+				{ type: 'erase' as const, selection: controller.state.selection },
+				{ type: 'transform' as const, selection: controller.state.selection, delta: [1, 0, 0] as [number, number, number], copy: false, count: 1, spacing: 'multiply' as const, radial: null }
+			])
+				expect(() => buildModelEdit(graph, [], action, 1000)).not.toThrow();
+		} finally {
+			dispose();
+		}
 	});
 });
