@@ -32,12 +32,10 @@ describe('SIB-EXP-ONBOARD-001 brief root and Antigravity (L-T1 .. L-T3)', () => 
 		expect(defaultLocalDemoPaths({ platform: 'linux', editorRoot: '/w/sibambo/sibambo-editor' }).briefRoot).toBe(path.join('/w/sibambo/sibambo-editor', '..', 'outputs', 'silabs-briefs'));
 		expect(() => assertNotCDrive('C:\\briefs', '--brief-root', 'win32', {})).toThrow(/--brief-root must not be on C:/);
 		expect(() => assertNotCDrive('C:\\briefs', '--brief-root', 'win32', { SIBAMBO_ALLOW_ANY_DRIVE: '1' })).not.toThrow();
-		withWorkspaceTmp((dir) => {
-			expect(() => syncPlayground({
-				playground: path.join(dir, 'pg'), clients: ['codex'], python: 'D:\\py.exe', builder: 'D:\\b',
-				runRoot: path.join(dir, 'run'), briefRoot: 'C:\\briefs', platform: 'win32', env: {}
-			})).toThrow(/--brief-root/);
-		});
+		expect(() => syncPlayground({
+			playground: 'D:\\pg', clients: ['codex'], python: 'D:\\py.exe', builder: 'D:\\b',
+			runRoot: 'D:\\run', briefRoot: 'C:\\briefs', platform: 'win32', env: {}
+		})).toThrow(/--brief-root/);
 	});
 
 	test('L-T2: Claude, Codex and Antigravity registrations carry SIBAMBO_BRIEF_ROOT; no secrets', () => {
@@ -48,7 +46,7 @@ describe('SIB-EXP-ONBOARD-001 brief root and Antigravity (L-T1 .. L-T3)', () => 
 			const builder = path.join(dir, 'builder');
 			const python = path.join(dir, 'venv', 'python.exe');
 			const res = syncPlayground({ playground, clients: ['claude-code', 'codex', 'antigravity', 'other'], python, builder, runRoot, briefRoot });
-			expect(res.written).toHaveLength(3);
+			expect(res.written).toHaveLength(4);
 			expect(fs.statSync(briefRoot).isDirectory()).toBe(true);
 
 			const claude = JSON.parse(fs.readFileSync(path.join(playground, '.mcp.json'), 'utf8'));
