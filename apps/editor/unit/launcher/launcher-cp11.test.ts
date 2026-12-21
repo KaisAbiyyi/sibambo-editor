@@ -63,7 +63,7 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 				briefRoot
 			});
 			expect(first.warnings).toEqual([]);
-			expect(first.written).toHaveLength(2);
+			expect(first.written).toHaveLength(3);
 			expect(first.unchanged).toEqual([]);
 
 			const mcpJsonPath = path.join(playground, '.mcp.json');
@@ -109,7 +109,7 @@ describe('WP11 Launcher, Playground & Sessions (T-L1 .. T-L5)', () => {
 				briefRoot
 			});
 			expect(second.written).toEqual([]);
-			expect(second.unchanged).toHaveLength(2);
+			expect(second.unchanged).toHaveLength(3);
 			expect(fs.readFileSync(existingOther, 'utf8')).toBe('keep-me');
 		});
 	});

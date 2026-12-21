@@ -74,7 +74,9 @@ Launcher membuat file konfigurasi stabil dan bebas rahasia di `D:\projects\sibam
   cd D:\projects\sibambo\playground
   claude
   ```
-  Pada pemakaian pertama di folder tersebut, setujui prompt **project MCP server `sibambo`** ketika ditanyakan Claude Code. Anda bebas memilih model apa saja via `/model`. (Launcher juga mencetak perintah opsional `claude mcp add --scope user ...` bila Anda ingin mendaftarkan secara global, tanpa mengubah config global secara otomatis.)
+  Jika Claude Code meminta konfirmasi saat pertama kali dibuka, setujui **project MCP server `sibambo`**. Anda bebas memilih model via `/model`. Launcher juga mencetak perintah opsional `claude mcp add --scope user ...` untuk pendaftaran global secara manual.
+
+  Launcher menulis `.claude/settings.json` di playground agar Claude Code mengizinkan server dan tool `sibambo` tanpa prompt izin per tool. Gunakan `--no-agent-permissions` saat menjalankan launcher untuk melewati penulisan atau pembaruan izin itu.
 
 - **Codex:**
   Salin isi `D:\projects\sibambo\playground\codex-mcp.toml.txt` ke konfigurasi Codex MCP Anda (`slot = "codex"`).
