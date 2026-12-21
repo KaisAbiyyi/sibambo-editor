@@ -170,6 +170,19 @@ export function buildAntigravityMcpConfig({ python, builder, runRoot, briefRoot 
   };
 }
 
+export function buildClaudeSettings(existing) {
+  const permissions = existing?.permissions;
+  const withSibambo = (items, required) => [...new Set([...(Array.isArray(items) ? items : []), required])];
+  return {
+    ...existing,
+    enabledMcpjsonServers: withSibambo(existing?.enabledMcpjsonServers, 'sibambo'),
+    permissions: {
+      ...permissions,
+      allow: withSibambo(permissions?.allow, 'mcp__sibambo')
+    }
+  };
+}
+
 function writeIfChanged(filePath, content) {
   if (fs.existsSync(filePath)) {
     const current = fs.readFileSync(filePath, 'utf8');
@@ -183,7 +196,7 @@ function writeIfChanged(filePath, content) {
  * Writes secret-free client MCP registrations into `playground`, never modifying
  * other files, and warns (without deleting) if `CLAUDE.md` or `AGENTS.md` exists.
  */
-export function syncPlayground({ playground, clients, python, builder, runRoot, briefRoot, platform = process.platform, env = process.env }) {
+export function syncPlayground({ playground, clients, python, builder, runRoot, briefRoot, agentPermissions = true, platform = process.platform, env = process.env }) {
   assertNotCDrive(playground, '--playground', platform, env);
   assertNotCDrive(runRoot, '--run-root', platform, env);
   assertNotCDrive(briefRoot, '--brief-root', platform, env);
@@ -192,6 +205,7 @@ export function syncPlayground({ playground, clients, python, builder, runRoot, 
 
   const written = [];
   const unchanged = [];
+  const warnings = [];
   const update = (filename, content) => {
     const dest = path.join(playground, filename);
     if (writeIfChanged(dest, content)) written.push(dest);
@@ -201,6 +215,20 @@ export function syncPlayground({ playground, clients, python, builder, runRoot, 
   if (clients.includes('claude-code')) {
     const cfg = JSON.stringify(buildClaudeMcpConfig({ python, builder, runRoot, briefRoot }), null, 2) + '\n';
     update('.mcp.json', cfg);
+    if (agentPermissions) {
+      const settingsFile = path.join('.claude', 'settings.json');
+      let existing;
+      try {
+        existing = JSON.parse(fs.readFileSync(path.join(playground, settingsFile), 'utf8'));
+      } catch (error) {
+        if (error.code === 'ENOENT') existing = {};
+        else warnings.push('Peringatan: .claude/settings.json tidak bisa dibaca, izin Sibambo tidak ditambahkan.');
+      }
+      if (existing !== undefined) {
+        fs.mkdirSync(path.join(playground, '.claude'), { recursive: true });
+        update(settingsFile, JSON.stringify(buildClaudeSettings(existing), null, 2) + '\n');
+      }
+    }
   }
   if (clients.includes('codex')) {
     update('codex-mcp.toml.txt', buildCodexMcpToml({ python, builder, runRoot, briefRoot }));
@@ -210,7 +238,6 @@ export function syncPlayground({ playground, clients, python, builder, runRoot, 
     update(path.join('.agents', 'mcp_config.json'), JSON.stringify(buildAntigravityMcpConfig({ python, builder, runRoot, briefRoot }), null, 2) + '\n');
   }
 
-  const warnings = [];
   const entries = fs.readdirSync(playground);
   for (const forbiddenGuide of ['CLAUDE.md', 'AGENTS.md']) {
     const found = entries.find((entry) => entry.toLowerCase() === forbiddenGuide.toLowerCase());
