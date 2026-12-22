@@ -150,7 +150,7 @@ test.describe('WP12 production local demo through the scripted Builder relay', (
 		await expectHelperExit(stdio);
 		expect(JSON.parse(stdio.stdout())).toEqual([
 			'check_model', 'describe_element', 'describe_scene', 'edit_model', 'get_floor_plan',
-			'measure', 'model_ops', 'query_region', 'read_guide', 'undo'
+			'measure', 'model_ops', 'query_region', 'read_brief', 'read_guide', 'undo'
 		]);
 	});
 
