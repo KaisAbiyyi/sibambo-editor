@@ -1,4 +1,5 @@
 import { Matrix4, Vector3 } from 'three';
+import { freezeRow, isImmutableRow } from '@sibambo/bomc-document/document';
 import type { BomcGraph, DocumentEdit, Face, Instance, Mesh } from '@sibambo/bomc-document';
 import {
 	AuthoringGeometryError,
@@ -57,12 +58,42 @@ const toPoint = (v: Vector3): AuthoringPoint => [v.x, v.y, v.z];
 export const transformPoint = (p: AuthoringPoint, m: Matrix4): AuthoringPoint =>
 	toPoint(new Vector3(...p).applyMatrix4(m));
 
+/** An owned, mutable copy of the root metadata. Use `readMetadata` when nothing is changed. */
 export function modelMetadata(graph: BomcGraph): ModelMetadata {
+	return structuredClone(readMetadata(graph)) as ModelMetadata;
+}
+
+const EMPTY_METADATA: ModelMetadata = freezeRow({ schema: SCHEMA, guides: [], looseEdges: [] });
+const graphMetadata = new WeakMap<BomcGraph, ModelMetadata>();
+/** The most recent parsed labels: most edits leave the label alone, and it can be 512 KiB. */
+const parsedLabels = new Map<string, unknown>();
+const PARSED_LABEL_LIMIT = 4;
+function parseLabel(label: string): unknown {
+	let value = parsedLabels.get(label);
+	if (value === undefined) {
+		value = JSON.parse(label);
+		if (typeof value === 'object' && value !== null) freezeRow(value);
+	} else parsedLabels.delete(label);
+	parsedLabels.set(label, value);
+	if (parsedLabels.size > PARSED_LABEL_LIMIT) parsedLabels.delete(parsedLabels.keys().next().value!);
+	return value;
+}
+
+/** Validated root metadata, deep-frozen and shared. */
+export function readMetadata(graph: BomcGraph): ModelMetadata {
+	const known = graphMetadata.get(graph);
+	if (known) return known;
+	const value = validatedMetadata(graph);
+	if (isImmutableRow(graph)) graphMetadata.set(graph, value);
+	return value;
+}
+
+function validatedMetadata(graph: BomcGraph): ModelMetadata {
 	const label = graph.instances.find((i) => i.id === graph.rootInstanceId)?.label;
-	if (label === null || label === undefined) return { schema: SCHEMA, guides: [], looseEdges: [] };
+	if (label === null || label === undefined) return EMPTY_METADATA;
 	let value: unknown;
 	try {
-		value = JSON.parse(label);
+		value = parseLabel(label);
 	} catch {
 		return fail('Unsupported root metadata.');
 	}
@@ -77,10 +108,11 @@ export function modelMetadata(graph: BomcGraph): ModelMetadata {
 		return fail('Unsupported authoring metadata schema.');
 	if(metadata.organization!==undefined)validateOrganization(metadata.organization,graph);
 	if (metadata.arch !== undefined) {
-		try { validateArchMetadata(metadata.arch, graph); }
+		try { validateArchMetadata(metadata.arch, graph, true); }
 		catch (error) { fail(error instanceof Error ? error.message : 'Unsupported arch metadata.'); }
 	}
 	const ids = new Set<string>();
+	const definitionIds = new Set(graph.definitions.map((definition) => definition.id));
 	for (const item of [...metadata.guides, ...metadata.looseEdges]) {
 		if (
 			!item ||
@@ -88,7 +120,7 @@ export function modelMetadata(graph: BomcGraph): ModelMetadata {
 			ids.has(item.id) ||
 			typeof item.ownerDefinitionId !== 'string' ||
 			![item.start, item.end].every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) ||
-			!graph.definitions.some((d) => d.id === item.ownerDefinitionId)
+			!definitionIds.has(item.ownerDefinitionId)
 		)
 			fail('Invalid authoring guide/edge metadata.');
 		ids.add(item.id);
@@ -98,7 +130,7 @@ export function modelMetadata(graph: BomcGraph): ModelMetadata {
 	}
 	if (metadata.guides.some((g) => g.kind !== 'line' && g.kind !== 'point')) fail('Invalid guide kind.');
 	if (metadata.guides.length + metadata.looseEdges.length > 20000) fail('Authoring primitive budget exceeded.');
-	return structuredClone(metadata);
+	return metadata;
 }
 
 export function contextTransform(graph: BomcGraph, path: readonly string[]): { definitionId: string; matrix: Matrix4 } {
@@ -114,6 +146,29 @@ export function contextTransform(graph: BomcGraph, path: readonly string[]): { d
 	return { definitionId, matrix };
 }
 
+const usedMaterials = new WeakMap<Mesh, ReadonlySet<string>>();
+function materialIdsOf(mesh: Mesh): ReadonlySet<string> {
+	const known = usedMaterials.get(mesh);
+	if (known) return known;
+	const ids = new Set<string>();
+	for (const face of mesh.faces) {
+		if (face.frontMaterialId !== null) ids.add(face.frontMaterialId);
+		if (face.backMaterialId !== null) ids.add(face.backMaterialId);
+	}
+	if (isImmutableRow(mesh)) usedMaterials.set(mesh, ids);
+	return ids;
+}
+/** The flat view of an immutable mesh is itself immutable and shared, so its checks are too. */
+const flatViews = new WeakMap<Mesh, Mesh>();
+function flatView(documentId: string, source: Mesh): Mesh {
+	const id = documentId + ':mesh:root', definitionId = documentId + ':definition:root';
+	if (!isImmutableRow(source)) return { ...source, id, definitionId };
+	if (source.id === id && source.definitionId === definitionId) return source;
+	let view = flatViews.get(source);
+	if (!view || view.id !== id) { view = freezeRow({ ...source, id, definitionId }); flatViews.set(source, view); }
+	return view;
+}
+
 /** A temporary, canonical flat view for the existing face kernel. Never saved. */
 export function definitionGraph(graph: BomcGraph, definitionId: string, world?: Matrix4): BomcGraph {
 	const definition = graph.definitions.find((d) => d.id === definitionId);
@@ -123,7 +178,7 @@ export function definitionGraph(graph: BomcGraph, definitionId: string, world?: 
 		rootInstanceId = graph.documentId + ':instance:root';
 	let mesh: Mesh | null =
 		source && source.faces.length
-			? { ...source, id: graph.documentId + ':mesh:root', definitionId: rootDefinitionId }
+			? flatView(graph.documentId, source)
 			: null;
 	if (mesh && world) {
 		mesh = meshThrough(mesh, world);
@@ -133,9 +188,7 @@ export function definitionGraph(graph: BomcGraph, definitionId: string, world?: 
 		rootDefinitionId,
 		rootInstanceId,
 		materials: mesh
-			? graph.materials.filter((material) =>
-					mesh!.faces.some((face) => face.frontMaterialId === material.id || face.backMaterialId === material.id),
-				)
+			? graph.materials.filter((material) => materialIdsOf(mesh!).has(material.id))
 			: [],
 		definitions: [{ id: rootDefinitionId, name: 'Document Root', kind: 'model', meshId: mesh?.id ?? null }],
 		instances: [
@@ -161,8 +214,8 @@ export function contextGraph(graph: BomcGraph, path: readonly string[], world = 
 	constructionGuides.set(
 		flat,
 		[
-			...modelMetadata(graph).guides,
-			...modelMetadata(graph).looseEdges.map((edge) => ({ ...edge, kind: 'edge' as const })),
+			...readMetadata(graph).guides,
+			...readMetadata(graph).looseEdges.map((edge) => ({ ...edge, kind: 'edge' as const })),
 		]
 			.filter((g) => g.ownerDefinitionId === context.definitionId)
 			.map((g) => ({
@@ -195,7 +248,16 @@ export function modelOccurrences(graph: BomcGraph, includeHidden = false): { def
 	visit(graph.rootDefinitionId, [], new Matrix4(), new Set(), null);
 	return output;
 }
+const documentResults = new WeakMap<BomcGraph, ReturnType<typeof validateEditableSubset>>();
 export function validateAuthoringDocument(graph: BomcGraph): ReturnType<typeof validateEditableSubset> {
+	const known = documentResults.get(graph);
+	if (known) return known;
+	const result = checkAuthoringDocument(graph);
+	if (isImmutableRow(graph)) documentResults.set(graph, result);
+	return result;
+}
+
+function checkAuthoringDocument(graph: BomcGraph): ReturnType<typeof validateEditableSubset> {
 	if (graph.instances.length === 1 && graph.definitions.length === 1 && graph.instances[0]?.label === null)
 		return validateEditableSubset(graph);
 	try {
@@ -214,7 +276,7 @@ export function validateAuthoringDocument(graph: BomcGraph): ReturnType<typeof v
 			root.roleCode !== 0
 		)
 			fail('Unsupported authoring root.');
-		modelMetadata(graph);
+		readMetadata(graph);
 		if (
 			graph.materials.length > 512 ||
 			graph.materials.some((material) => !isNeutralMaterial(graph, material) && !isLegacyMaterial(graph, material) && !isAuthoredMaterial(graph,material))
@@ -263,25 +325,44 @@ export function validateAuthoringDocument(graph: BomcGraph): ReturnType<typeof v
 		return { editable: false, reason: error instanceof Error ? error.message : 'Invalid authoring model.' };
 	}
 }
+const sequencesOf = (text: string) => {
+	let max = 0;
+	for (const match of text.matchAll(/:(?:rectangle|face|op):(\d+)/g)) max = Math.max(max, Number(match[1]));
+	return max;
+};
+const faceSequences = new WeakMap<Face, number>();
+const meshSequences = new WeakMap<Mesh, number>();
+function meshSequence(mesh: Mesh): number {
+	const known = meshSequences.get(mesh);
+	if (known !== undefined) return known;
+	let max = 0;
+	for (const face of mesh.faces) {
+		let value = faceSequences.get(face);
+		if (value === undefined) {
+			value = Math.max(sequencesOf(face.id), sequencesOf(face.label ?? ''));
+			if (isImmutableRow(face)) faceSequences.set(face, value);
+		}
+		max = Math.max(max, value);
+	}
+	if (isImmutableRow(mesh)) meshSequences.set(mesh, max);
+	return max;
+}
 export function nextModelSequence(graph: BomcGraph): number {
 	let max = 0;
-	const metadata = modelMetadata(graph);
+	const metadata = readMetadata(graph);
 	const org=organization(graph);
 	for (const id of [
 		...graph.definitions,
 		...graph.meshes,
 		...graph.instances,
 		...graph.materials,
-		...graph.meshes.flatMap((m) => m.faces),
 		...metadata.guides,
 		...metadata.looseEdges,
 		...org.tags,...org.assets,
 	].map((x) => x.id)) {
-		for (const match of id.matchAll(/:(?:rectangle|face|op):(\d+)/g)) max = Math.max(max, Number(match[1]));
+		max = Math.max(max, sequencesOf(id));
 	}
-	for (const face of graph.meshes.flatMap((m) => m.faces))
-		for (const match of (face.label ?? '').matchAll(/:(?:rectangle|face|op):(\d+)/g))
-			max = Math.max(max, Number(match[1]));
+	for (const mesh of graph.meshes) max = Math.max(max, meshSequence(mesh));
 	if (!Number.isSafeInteger(max) || max >= Number.MAX_SAFE_INTEGER - 1) fail('Authoring sequence exhausted.');
 	return max + 1;
 }
@@ -297,7 +378,7 @@ function diff(before: BomcGraph, after: BomcGraph): GeometryEdit {
 		const old = new Map(before[field].map((x) => [x.id, x])),
 			next = new Map(after[field].map((x) => [x.id, x]));
 		for (const [id, value] of next)
-			if (JSON.stringify(value) !== JSON.stringify(old.get(id))) {
+			if (value !== old.get(id) && JSON.stringify(value) !== JSON.stringify(old.get(id))) {
 				forward.push({ type: put, value } as DocumentEdit);
 				inverse.push(
 					old.has(id) ? ({ type: put, value: old.get(id) } as DocumentEdit) : ({ type: del, id } as DocumentEdit),
@@ -375,7 +456,16 @@ export function buildModelEdit(
 	const validation = validateAuthoringDocument(graph);
 	if (!validation.editable) fail(validation.reason);
 	if (!Number.isSafeInteger(sequence) || sequence < 1) fail('Invalid operation sequence.');
-	const next = structuredClone(graph) as MutableGraph,
+	// Rows are replaced, never edited in place, except definitions and instances: those are copied.
+	// A caller-owned mutable graph is cloned first, because the rows of this edit become immutable.
+	const source = isImmutableRow(graph) ? graph : structuredClone(graph);
+	const next: MutableGraph = {
+		...source,
+		materials: [...source.materials],
+		definitions: source.definitions.map((definition) => ({ ...definition })),
+		meshes: [...source.meshes],
+		instances: source.instances.map((instance) => ({ ...instance })),
+	},
 		metadata = modelMetadata(graph);
 	const org=organization(graph);
 	const context = contextTransform(graph, path),
@@ -392,12 +482,10 @@ export function buildModelEdit(
 		const oldId = definition.meshId;
 		next.meshes = next.meshes.filter((m) => m.id !== oldId);
 		if (value?.faces.length) {
-			const mesh = compactReferencedVertices({
-				...value,
-				id: oldId ?? (definitionId === next.rootDefinitionId ? next.documentId + ':mesh:root' : alloc('mesh')),
-				definitionId,
-				faces: [...value.faces].sort((a, b) => cmp(a.id, b.id)),
-			});
+			const id = oldId ?? (definitionId === next.rootDefinitionId ? next.documentId + ':mesh:root' : alloc('mesh'));
+			const sorted = value.faces.every((face, index) => index === 0 || cmp(value.faces[index - 1]!.id, face.id) <= 0);
+			const mesh = compactReferencedVertices(sorted && value.id === id && value.definitionId === definitionId
+				? value : { ...value, id, definitionId, faces: sorted ? value.faces : [...value.faces].sort((a, b) => cmp(a.id, b.id)) });
 			next.meshes.push(mesh);
 			definition.meshId = mesh.id;
 		} else definition.meshId = null;
@@ -523,7 +611,7 @@ export function buildModelEdit(
 			}
 			if (item.type === 'put-mesh') {
 				const localMesh = meshThrough(item.value, inverseWorld);
-				setMesh(owner, {
+				setMesh(owner, materialRedirect.size === 0 ? localMesh : {
 					...localMesh,
 					faces: localMesh.faces.map((face) => ({
 						...face,
@@ -984,6 +1072,16 @@ export function buildModelEdit(
 	next.instances.find((i) => i.id === next.rootInstanceId)!.label = JSON.stringify(metadata);
 	for (const field of ['materials', 'definitions', 'meshes', 'instances'] as const)
 		next[field].sort((a, b) => cmp(a.id, b.id));
+	// Unchanged rows go back to the exact object of the source graph; new meshes become immutable
+	// here, so the checks below are not repeated when the same row is applied to a document.
+	const originals = new Map<string, Instance | BomcGraph['definitions'][number]>([...source.definitions, ...source.instances].map((row) => [row.id, row]));
+	const settle = <T extends { id: string }>(row: T): T => {
+		const original = originals.get(row.id);
+		return freezeRow(original && JSON.stringify(original) === JSON.stringify(row) ? original as unknown as T : row);
+	};
+	next.definitions = next.definitions.map(settle);
+	next.instances = next.instances.map(settle);
+	for (const row of [...next.materials, ...next.meshes]) freezeRow(row);
 	const result = validateAuthoringDocument(next);
 	if (!result.editable) fail('Operation rejected atomically: ' + result.reason);
 	const edit = diff(graph, next);

@@ -1,3 +1,4 @@
+import { CheckpointDecoder } from './checkpoint-wire.js';
 import { graphsEqual, validateAuthoringCheckpoint } from './history.js';
 import { hasEntityId } from './geometry.js';
 import {
@@ -522,7 +523,17 @@ export class AuthoringClient {
 		const generation = this.generation;
 		this.worker = worker;
 		this.ready = false;
-		const message = eventListener((event) => this.handleMessage(generation, (event as MessageEvent).data));
+		// One decoder per worker, fed every message in order, including replies nobody waits for.
+		const decoder = new CheckpointDecoder();
+		const message = eventListener((event) => {
+			let value: unknown;
+			try { value = decoder.decode((event as MessageEvent).data); }
+			catch (cause) {
+				this.handleTransportFailure(generation, cause instanceof Error ? cause : new Error('Authoring worker reply could not be decoded.'));
+				return;
+			}
+			this.handleMessage(generation, value);
+		});
 		const error = eventListener((event) => this.handleTransportFailure(generation, new Error((event as ErrorEvent).message || 'Authoring worker error.')));
 		const messageerror = eventListener(() => this.handleTransportFailure(generation, new Error('Authoring worker message could not be deserialized.')));
 		this.currentListeners.set(worker, { message, error, messageerror });

@@ -1,5 +1,6 @@
 import { BomcDocument } from '@sibambo/bomc-document/document';
-import type { BomcGraph, BomcSnapshot, DocumentEdit } from '@sibambo/bomc-document';
+import { freezeRow, isImmutableRow } from '@sibambo/bomc-document/document';
+import type { BomcGraph, BomcSnapshot, DocumentEdit, Face } from '@sibambo/bomc-document';
 import { AGENT_ORIGIN_PATTERN, isAuthoringCheckpointShape, isRecord, type AuthoringCheckpoint, type AuthoringHistoryCheckpoint, type AuthoringJournalEntry } from './protocol.js';
 import { validateAuthoringDocument as validateEditableSubset, nextModelSequence } from './model.js';
 
@@ -160,9 +161,14 @@ function sequenceFromOwnedValue(documentId: string, value: string): number | nul
 	return null;
 }
 
+const ownedFaceSequences = new WeakMap<Face, { documentId: string; max: number }>();
+
 function maxSequenceInGraph(graph: BomcGraph): number {
 	let max = nextModelSequence(graph) - 1;
 	for (const mesh of graph.meshes) for (const face of mesh.faces) {
+		const known = ownedFaceSequences.get(face);
+		if (known?.documentId === graph.documentId) { max = Math.max(max, known.max); continue; }
+		let faceMax = 0;
 		const candidates = [face.id];
 		if (face.label) {
 			try {
@@ -172,8 +178,10 @@ function maxSequenceInGraph(graph: BomcGraph): number {
 		}
 		for (const candidate of candidates) {
 			const sequence = sequenceFromOwnedValue(graph.documentId, candidate);
-			if (sequence !== null) max = Math.max(max, sequence);
+			if (sequence !== null) faceMax = Math.max(faceMax, sequence);
 		}
+		if (isImmutableRow(face)) ownedFaceSequences.set(face, { documentId: graph.documentId, max: faceMax });
+		max = Math.max(max, faceMax);
 	}
 	return max;
 }
@@ -296,13 +304,18 @@ export function validateAuthoringCheckpoint(
 	} finally { document.dispose(); }
 }
 
+/** A document snapshot can never change, so it is kept as it is; anything else is copied. */
+function ownedGraph(graph: BomcGraph): BomcGraph {
+	return isImmutableRow(graph) ? graph : freezeRow(cloneValue(graph));
+}
+
 export class AuthoringHistory {
 	private undoEntries: AuthoringJournalEntry[] = [];
 	private redoEntries: AuthoringJournalEntry[] = [];
 	private savedGraph: BomcGraph | null;
 
 	constructor(savedGraph: BomcGraph | null = null) {
-		this.savedGraph = savedGraph === null ? null : freezeValue(cloneValue(savedGraph));
+		this.savedGraph = savedGraph === null ? null : ownedGraph(savedGraph);
 	}
 
 	get canUndo() { return this.undoEntries.length > 0; }
@@ -324,7 +337,7 @@ export class AuthoringHistory {
 		// The worker constructed this entry from immutable canonical snapshots and
 		// newly owned geometry. Taking ownership by freezing preserves its internal
 		// structural sharing; cloning the full mesh here duplicated every vertex.
-		this.undoEntries.push(freezeValue(entry));
+		this.undoEntries.push(freezeRow(entry));
 		this.redoEntries = [];
 		return true;
 	}
@@ -386,7 +399,7 @@ export class AuthoringHistory {
 	}
 
 	acknowledgeSaved(graph: BomcGraph): void {
-		this.savedGraph = freezeValue(cloneValue(graph));
+		this.savedGraph = ownedGraph(graph);
 	}
 
 	checkpoint(): AuthoringHistoryCheckpoint {

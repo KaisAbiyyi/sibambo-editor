@@ -1,3 +1,4 @@
+import { isImmutableRow } from '@sibambo/bomc-document/document';
 import type { Face, Mesh } from '@sibambo/bomc-document';
 
 export type MeshEdge = Readonly<{
@@ -119,6 +120,15 @@ function canonicalCycle(ring: readonly number[]): string {
 	return candidates.sort(codeUnitCompare)[0] ?? '';
 }
 
+const outerCycles = new WeakMap<Face, string>();
+function outerCycle(face: Face): string {
+	const known = outerCycles.get(face);
+	if (known !== undefined) return known;
+	const cycle = canonicalCycle(face.outer);
+	if (isImmutableRow(face)) outerCycles.set(face, cycle);
+	return cycle;
+}
+
 export function buildAuthoringTopology(mesh: Mesh): AuthoringTopology {
 	const vertexCount = mesh.positions.length / 3;
 	if (!Number.isInteger(vertexCount)) throw new AuthoringTopologyError('Mesh positions are not XYZ triples.');
@@ -132,7 +142,7 @@ export function buildAuthoringTopology(mesh: Mesh): AuthoringTopology {
 			if (ring.length < 3 || new Set(ring).size !== ring.length) throw new AuthoringTopologyError(`Face ${face.id} has an invalid ${ringIndex === 0 ? 'outer' : 'hole'} ring.`);
 			if (ring.some((vertex) => !Number.isSafeInteger(vertex) || vertex < 0 || vertex >= vertexCount)) throw new AuthoringTopologyError(`Face ${face.id} references an invalid vertex.`);
 		}
-		const cycle = canonicalCycle(face.outer);
+		const cycle = outerCycle(face);
 		const duplicate = cycles.get(cycle);
 		if (duplicate) throw new AuthoringTopologyError(`Faces ${duplicate} and ${face.id} duplicate the same vertex cycle.`);
 		cycles.set(cycle, face.id);

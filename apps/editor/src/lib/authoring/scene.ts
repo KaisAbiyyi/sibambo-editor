@@ -17,7 +17,7 @@ import {
 import type { BomcSnapshot, Face, Mesh as BomcMesh } from '@sibambo/bomc-document';
 import { MaterialStateManager, sourceEdgeMaterialDescriptor, type DisplayState, type ViewportBounds } from '@sibambo/viewport';
 import { isNeutralMaterial, validateEditableSubset } from './geometry.js';
-import { definitionGraph, modelMetadata, modelOccurrences, validateAuthoringDocument } from './model.js';
+import { definitionGraph, readMetadata, modelOccurrences, validateAuthoringDocument } from './model.js';
 
 const EMPTY_AUTHORING_BOUNDS: ViewportBounds = {
 	min: { x: -5, y: 0, z: -5 },
@@ -228,7 +228,7 @@ export function projectAuthoringScene(snapshot: BomcSnapshot, displayState: Disp
 	const valid = validateAuthoringDocument(snapshot.graph);
 	if (!valid.editable) throw new AuthoringSceneError(valid.reason);
 	const group = new Group(); group.name = 'editor-authoring-content';
-	const metadata = modelMetadata(snapshot.graph);
+	const metadata = readMetadata(snapshot.graph);
 	const bounds: ViewportBounds = { min: {x:Infinity,y:Infinity,z:Infinity}, max: {x:-Infinity,y:-Infinity,z:-Infinity} };
 	const include = (point: readonly number[], matrix: Matrix4) => {
 		const p = new Vector3(point[0],point[1],point[2]).applyMatrix4(matrix);

@@ -1,3 +1,4 @@
+import { isImmutableRow } from '@sibambo/bomc-document/document';
 import type { BomcGraph } from '@sibambo/bomc-document';
 import { AuthoringGeometryError } from './geometry.js';
 
@@ -12,7 +13,14 @@ function fail(message:string):never{throw new AuthoringGeometryError(message);}
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const keys=(value:Record<string,unknown>,fields:string[])=>Object.keys(value).sort().join(',')===fields.sort().join(',');
 const name=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0&&value.length<=128;
+const known=new WeakMap<BomcGraph,ModelOrganization>();
 export function organization(graph:BomcGraph):ModelOrganization {
+	const cached=known.get(graph);if(cached)return structuredClone(cached);
+	const value=readOrganization(graph);
+	if(isImmutableRow(graph))known.set(graph,structuredClone(value));
+	return value;
+}
+function readOrganization(graph:BomcGraph):ModelOrganization {
 	const label=graph.instances.find(i=>i.id===graph.rootInstanceId)?.label;
 	if(!label)return emptyOrganization();
 	const value=JSON.parse(label).organization;
