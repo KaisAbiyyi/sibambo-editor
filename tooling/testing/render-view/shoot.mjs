@@ -23,4 +23,7 @@ for (const [name, args] of Object.entries(shots)) {
 	if (image) writeFileSync(`${out}/${name}.jpg`, Buffer.from(image, 'base64'));
 	console.log(name, JSON.stringify(rest));
 }
+const boards = JSON.parse(readFileSync(`${out}/swatches.json`, 'utf8'));
+const { image } = await page.evaluate(([a, s]) => globalThis.renderView(a, s), [{ view: 'front', width: 1280, height: 780 }, boards]);
+writeFileSync(`${out}/swatches.jpg`, Buffer.from(image, 'base64'));
 await browser.close();

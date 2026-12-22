@@ -4,6 +4,7 @@
  * paired forward/inverse `DocumentEdit`s and `validateAuthoringDocument` enforcement.
  */
 import type { BomcGraph, Definition, DocumentEdit, Face, Instance, Mesh, SolidMaterial } from '@sibambo/bomc-document';
+import { archMaterialId, sameTexture } from '../authoring/textures.js';
 import { BomcDocument } from '@sibambo/bomc-document/document';
 import { faceFromRing, v2FaceLabel } from '../authoring/geometry.js';
 import { modelMetadata, validateAuthoringDocument } from '../authoring/model.js';
@@ -84,7 +85,7 @@ function sameMaterial(a: SolidMaterial, b: SolidMaterial): boolean {
 }
 
 function buildBakedMaterial(documentId: string, materialId: string, module: ArchModule): SolidMaterial {
-	const bakedId = `${documentId}:material:op:arch-${materialId}`;
+	const bakedId = archMaterialId(documentId, materialId);
 	const builtin = BUILT_IN_MATERIAL_DEFS[materialId];
 	if (builtin) {
 		return {
@@ -122,12 +123,13 @@ function assertNoMaterialCollision(
 	bakedMat: SolidMaterial,
 	prevMat: SolidMaterial | undefined
 ): void {
+	const texture = module.materials.find((m) => m.materialId === matId)?.texture;
 	for (const other of currentArch.modules) {
 		if (other.module.moduleId === module.moduleId) continue;
 		const otherDeclared = other.module.materials.find((m) => m.materialId === matId);
 		if (!otherDeclared) continue;
 		const otherBaked = buildBakedMaterial(graph.documentId, matId, other.module);
-		if (!sameMaterial(otherBaked, bakedMat)) {
+		if (!sameMaterial(otherBaked, bakedMat) || !sameTexture(otherDeclared.texture, texture)) {
 			throw new ArchError(
 				'INVALID_GEOMETRY',
 				{ reason: 'MATERIAL_COLLISION', moduleId: module.moduleId, elementId: matId },
@@ -136,7 +138,9 @@ function assertNoMaterialCollision(
 		}
 	}
 
-	if (prevMat && !sameMaterial(prevMat, bakedMat)) {
+	// The declaration stored now, before this change. Its texture lives in the module, not in the material row.
+	const stored = currentArch.modules.find((m) => m.module.moduleId === module.moduleId)?.module.materials.find((m) => m.materialId === matId);
+	if (prevMat && (!sameMaterial(prevMat, bakedMat) || (stored !== undefined && !sameTexture(stored.texture, texture)))) {
 		const existingMeshShared =
 			existingMeshId !== null &&
 			((existingDefId !== null &&

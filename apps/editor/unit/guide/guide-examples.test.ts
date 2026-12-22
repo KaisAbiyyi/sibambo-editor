@@ -14,13 +14,14 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENT_ERROR_CATALOGUE } from '../../src/lib/arch/errors.js';
 import { graphsEqual } from '../../src/lib/authoring/history.js';
+import { TEXTURE_LIBRARY } from '../../src/lib/authoring/textures.js';
 import { newDocument } from '../arch/fixtures/agent-harness.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BUILDER_ROOT = resolve(process.env.SIBAMBO_BUILDER_ROOT ?? join(here, '../../../../../sibambo-bomc-builder'));
 const GUIDE_DIR = join(BUILDER_ROOT, 'service/guide/addon');
 
-const TOPICS = ['index', 'quickstart', 'walls', 'openings', 'slabs', 'spaces', 'perception', 'editing', 'freeform', 'errors', 'recipes', 'brief', 'design-process'];
+const TOPICS = ['index', 'quickstart', 'walls', 'openings', 'slabs', 'spaces', 'perception', 'editing', 'freeform', 'errors', 'recipes', 'brief', 'design-process', 'seeing', 'materials'];
 const GUIDE_TOOLS = new Set(['describe_scene', 'describe_element', 'query_region', 'measure', 'check_model', 'get_floor_plan', 'edit_model', 'model_ops', 'undo']);
 const WRITE_TOOLS = new Set(['edit_model', 'model_ops', 'undo']);
 
@@ -71,7 +72,7 @@ function substitute(value: unknown, saved: Map<string, unknown>): unknown {
 }
 
 describe('WP10 / CP10 — guide files', () => {
-	test('the Builder guide directory exists and holds exactly the thirteen C16 topics', () => {
+	test('the Builder guide directory exists and holds exactly the fifteen C16 topics', () => {
 		expect(existsSync(GUIDE_DIR), `Builder guide not found at ${GUIDE_DIR}; set SIBAMBO_BUILDER_ROOT`).toBe(true);
 		expect(readdirSync(GUIDE_DIR).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort()).toEqual([...TOPICS].sort());
 	});
@@ -80,7 +81,7 @@ describe('WP10 / CP10 — guide files', () => {
 		for (const topic of TOPICS) expect(Buffer.byteLength(readTopic(topic), 'utf8')).toBeLessThanOrEqual(topic === 'index' ? 2048 : 8192);
 		const index = readTopic('index');
 		for (const topic of TOPICS.filter((t) => t !== 'index')) expect(index).toContain(`| ${topic} |`);
-		for (const tool of [...GUIDE_TOOLS, 'read_guide', 'read_brief']) expect(index).toContain(tool);
+		for (const tool of [...GUIDE_TOOLS, 'read_guide', 'read_brief', 'render_view']) expect(index).toContain(tool);
 	});
 
 	test('example blocks are well-formed, uniquely named, and use only guide tools', () => {
@@ -95,6 +96,7 @@ describe('WP10 / CP10 — guide files', () => {
 		expect(names.size).toBeGreaterThanOrEqual(25);
 		expect(examplesOf('brief')).toEqual([]);
 		expect(examplesOf('design-process')).toEqual([]);
+		expect(examplesOf('seeing')).toEqual([]);
 	});
 
 	test('recipes holds ≥ 3 runnable edit_model and ≥ 2 runnable model_ops examples; freeform has model_ops examples', () => {
@@ -104,6 +106,14 @@ describe('WP10 / CP10 — guide files', () => {
 		expect(examplesOf('freeform').filter((e) => e.tool === 'model_ops').length).toBeGreaterThanOrEqual(3);
 		for (const topic of ['walls', 'openings', 'slabs', 'spaces', 'editing', 'perception', 'errors'])
 			expect(examplesOf(topic).length, `${topic} has no executable example`).toBeGreaterThanOrEqual(1);
+	});
+
+	test('materials.md names every built-in texture with its real size', () => {
+		const text = readTopic('materials');
+		for (const [key, { size }] of Object.entries(TEXTURE_LIBRARY)) {
+			expect(text, `materials.md misses ${key}`).toContain('`' + key + '`');
+			expect(text, `${key} size`).toContain(`${size[0]} × ${size[1]}`);
+		}
 	});
 
 	test('errors.md names every error code of the A16 catalogue and the findings the guide promises', () => {
