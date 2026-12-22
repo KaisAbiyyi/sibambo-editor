@@ -8,7 +8,7 @@
  * - if accepting a committed result fails, return EDITOR_RENDER_FAILED with
  *   detail.committed === true, never retry and never roll back (invariant 3a).
  */
-import { agentError } from '../arch/errors.js';
+import { agentError, AgentToolFailure } from '../arch/errors.js';
 import { withAgentStatus } from '../arch/textfmt.js';
 import { AuthoringClientError } from '../authoring/bomc-authoring-client.js';
 import {
@@ -25,6 +25,10 @@ import {
 	type AuthoringResult,
 	type ModelSelection
 } from '../authoring/protocol.js';
+
+/** Read tools answered by the page itself, because the worker cannot: a picture needs a GPU context. */
+export const AGENT_PAGE_TOOL_NAMES = ['render_view'] as const;
+export type AgentPageToolName = typeof AGENT_PAGE_TOOL_NAMES[number];
 
 export const OWNER_BUSY_WAIT_MS = 5000;
 export const OWNER_BUSY_POLL_MS = 50;
@@ -70,6 +74,8 @@ export type AgentHostOptions<TClient extends AgentClientPort = AgentClientPort> 
 	/** The page's applyAuthoringResult; only `rendered` counts as shown (C5a step 8). */
 	accept: (client: TClient, result: AuthoringResult, token: unknown) => AgentAcceptOutcome;
 	isOwnerBusy: () => boolean;
+	/** Page-side read tools. They get the acknowledged checkpoint and must not change anything. */
+	pageTools?: Readonly<Record<AgentPageToolName, (args: Record<string, unknown>, checkpoint: AuthoringCheckpoint) => unknown>>;
 	getModeling: () => { path: readonly string[]; selection: readonly ModelSelection[] };
 	getMode: () => string;
 	/** Captured before the call and passed to accept (the page's request generation). */
@@ -155,7 +161,8 @@ export class AgentHost<TClient extends AgentClientPort = AgentClientPort> {
 			return reply;
 		};
 		if (this.disposed) return finish(rejected('EDITOR_OFFLINE', 'The Editor agent host was closed.'));
-		if (!(AGENT_TOOL_NAMES as readonly string[]).includes(tool)) return finish(rejected('INVALID_REQUEST', `Unknown tool ${tool || '(none)'}.`));
+		const pageTool = (AGENT_PAGE_TOOL_NAMES as readonly string[]).includes(tool);
+		if (!pageTool && !(AGENT_TOOL_NAMES as readonly string[]).includes(tool)) return finish(rejected('INVALID_REQUEST', `Unknown tool ${tool || '(none)'}.`));
 		if (!AGENT_SLOT_PATTERN.test(slot)) return finish(rejected('INVALID_REQUEST', 'Agent slot is malformed.'));
 		if (!isRecord(call.args)) return finish(rejected('INVALID_REQUEST', 'Tool arguments must be an object.'));
 		const name = tool as AgentToolName;
@@ -174,6 +181,16 @@ export class AgentHost<TClient extends AgentClientPort = AgentClientPort> {
 		if (!this.editable(write)) return finish(rejected('NO_EDITABLE_DOCUMENT', 'Open or create a model in authoring mode first.'));
 		const client = this.options.getClient()!;
 		const checkpoint = this.options.getCheckpoint()!;
+
+		if (pageTool) {
+			const run = this.options.pageTools?.[tool as AgentPageToolName];
+			if (!run) return finish(rejected('NOT_IMPLEMENTED', `This Editor page does not provide ${tool}.`));
+			try { return finish({ ok: true, result: await run(args, checkpoint) }); }
+			catch (error) {
+				if (error instanceof AgentToolFailure) return finish({ ok: false, error: error.body });
+				return finish(rejected('INVALID_COMMAND', error instanceof Error ? error.message : `${tool} failed.`));
+			}
+		}
 
 		let expectedRevision: number | 'current' | null = null;
 		if (write) {

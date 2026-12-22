@@ -145,6 +145,9 @@ function edgePositionsForEntity(mesh: BomcMesh, faces: readonly Face[]): number[
 	return positions;
 }
 
+/** Release a projection that was never handed to a viewport. */
+export function disposeAuthoringProjection(group: Group): void { disposeUntransferred(group); }
+
 function disposeUntransferred(group: Group): void {
 	const geometries = new Set<BufferGeometry>();
 	const materials = new Set<Material>();

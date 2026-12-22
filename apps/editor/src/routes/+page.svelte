@@ -6,6 +6,7 @@
 	import FloorPlanPanel from '$lib/agent/FloorPlanPanel.svelte';
 	import type { FloorPlanJson, FloorPlanModuleOption } from '$lib/agent/plan-types';
 	import { AgentHost, type AgentHostState, type AgentAcceptOutcome as AuthoringApplyOutcome } from '$lib/agent/agent-host';
+	import { RenderViewTool } from '$lib/agent/render-view';
 	import { DraftClient } from '$lib/mcp/draft-client';
 	import { DraftScene } from '$lib/mcp/draft-scene';
 	import type { DraftState, DraftStatus } from '$lib/mcp/draft-protocol';
@@ -147,10 +148,12 @@
 		return response.toolResult.result as FloorPlanJson;
 	}
 	let agentHostState = $state.raw<AgentHostState | null>(null);
+	const renderViewTool = new RenderViewTool();
 	const agentHost = new AgentHost<AuthoringClient>({
 		getClient: () => authoringClient,
 		getCheckpoint: () => authoringCheckpoint,
 		accept: (client, acknowledged, token) => applyAuthoringResult(client, acknowledged, token as number),
+		pageTools: { render_view: (args, checkpoint) => renderViewTool.render(args, checkpoint.snapshot) },
 		isOwnerBusy: () => busy || saveBusy || authoringOperationBusy || authoringRecovery.phase !== 'ready' || !!pendingTransition,
 		getModeling: () => ({ path: modelingState.path, selection: modelingState.selection }),
 		getMode: () => mode,
@@ -1560,7 +1563,7 @@
 	onDestroy(() => {
 		cancelPendingDraft?.(); pendingDraftClient?.dispose(); draftClient?.dispose();
 		mcpOpen = false;
-		agentOpen = false; floorPlanOpen = false; agentHost.dispose();
+		agentOpen = false; floorPlanOpen = false; agentHost.dispose(); renderViewTool.dispose();
 		modeling.dispose();
 			generation += 1; evidenceGeneration += 1; controller?.abort(); saveController?.abort();
 			unsubscribeAuthoringRecovery?.(); unsubscribeAuthoringRecovery = null;
