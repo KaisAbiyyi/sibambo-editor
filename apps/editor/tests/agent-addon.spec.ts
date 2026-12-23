@@ -150,7 +150,7 @@ test.describe('WP12 production local demo through the scripted Builder relay', (
 		await expectHelperExit(stdio);
 		expect(JSON.parse(stdio.stdout())).toEqual([
 			'check_model', 'describe_element', 'describe_scene', 'edit_model', 'get_floor_plan',
-			'measure', 'model_ops', 'query_region', 'read_brief', 'read_guide', 'undo'
+			'measure', 'model_ops', 'query_region', 'read_brief', 'read_guide', 'render_view', 'undo'
 		]);
 	});
 
@@ -174,6 +174,22 @@ test.describe('WP12 production local demo through the scripted Builder relay', (
 		const edges = await expectOneModule(1);
 		expect(edges).toBeGreaterThan(24);
 		await testInfo.attach('g3-door', { body: JSON.stringify({ revision, edges }), contentType: 'application/json' });
+	});
+
+	test('T-I3b render_view returns a picture of the open document and changes nothing', async ({}, testInfo) => {
+		const before = await textScene();
+		for (const args of [{ view: 'iso' }, { view: 'top', cutHeight: 1.2, width: 640, height: 480 }]) {
+			const reply = await relay<{ revision: number; width: number; height: number; mimeType: string; bytes: number; image: string }>('render_view', args);
+			const picture = Buffer.from(reply.image, 'base64');
+			expect(reply).toMatchObject({ mimeType: 'image/jpeg', bytes: picture.length, width: args.width ?? 1024, height: args.height ?? 768 });
+			expect(picture.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+			// A blank picture of this size compresses to far less.
+			expect(picture.length).toBeGreaterThan(6_000);
+			await testInfo.attach('render-view-' + args.view, { body: picture, contentType: 'image/jpeg' });
+			await writeFile(path.join(work, 'render-view-' + args.view + '.jpg'), picture);
+		}
+		expect(await textScene()).toBe(before);
+		await expect(agent(page)).toHaveAttribute('data-authoring-revision', String(revision));
 	});
 
 	test('T-I4 owner Ctrl+Z removes the door from the same document', async () => {
