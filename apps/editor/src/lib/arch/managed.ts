@@ -2,6 +2,7 @@
  * SIB-MCP-MODELING-001 v2.3 C9 (WP5) — `arch/managed.ts`: read-only inspection of managed
  * architectural modules stored in root metadata (`arch`), reporting `ok`, `detached`, or `orphaned`.
  */
+import { isImmutableRow } from '@sibambo/bomc-document/document';
 import type { BomcGraph, Instance, Mesh } from '@sibambo/bomc-document';
 import { modelMetadata } from '../authoring/model.js';
 import { fromInstanceMatrix } from './convention.js';
@@ -23,8 +24,12 @@ export function effectiveModuleTransform(record: Pick<ManagedModuleRecord, 'entr
 
 /** Current mesh digest used by `bakedMeshSha256` (A5). */
 export function currentMeshSha256(mesh: Pick<Mesh, 'positions' | 'faces'> | null): string {
-	return sha256Hex(meshDigestInput(mesh ?? { positions: [], faces: [] }));
+	if (!mesh || !isImmutableRow(mesh)) return sha256Hex(meshDigestInput(mesh ?? { positions: [], faces: [] }));
+	let digest = digests.get(mesh);
+	if (digest === undefined) { digest = sha256Hex(meshDigestInput(mesh)); digests.set(mesh, digest); }
+	return digest;
 }
+const digests = new WeakMap<object, string>();
 
 /**
  * Inspect all managed modules in `modelMetadata(graph).arch`.

@@ -15,6 +15,7 @@ import {
 	type GeometryEdit
 } from './geometry.js';
 import { buildModelEdit, nextModelSequence as nextAuthoringSequence, validateAuthoringDocument as validateEditableSubset } from './model.js';
+import { CheckpointEncoder } from './checkpoint-wire.js';
 import { AuthoringHistory, AuthoringHistoryError, graphsEqual, validateAuthoringCheckpoint } from './history.js';
 import {
 	AGENT_SLOT_PATTERN,
@@ -657,6 +658,7 @@ const workerGlobal = globalThis as typeof globalThis & {
 };
 const workerGlobalScopePrototype = workerGlobal.WorkerGlobalScope?.prototype;
 if (workerGlobalScopePrototype && Object.prototype.isPrototypeOf.call(workerGlobalScopePrototype, globalThis)) {
-	const dispatcher = new AuthoringWorkerDispatcher((message, transfer) => workerGlobal.postMessage!(message, transfer));
+	const encoder = new CheckpointEncoder();
+	const dispatcher = new AuthoringWorkerDispatcher((message, transfer) => workerGlobal.postMessage!(encoder.encode(message), transfer));
 	workerGlobal.onmessage = (event) => dispatcher.receive(event.data);
 }

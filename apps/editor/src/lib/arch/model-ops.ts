@@ -14,7 +14,7 @@ import {
 	buildModelEdit,
 	contextTransform,
 	definitionGraph,
-	modelMetadata,
+	readMetadata,
 	modelOccurrences,
 	nextModelSequence
 } from '../authoring/model.js';
@@ -102,7 +102,7 @@ function collectManagedTargets(graph: BomcGraph): ManagedTargets {
 	const faceToModule = new Map<string, string>();
 	const tagToModule = new Map<string, string>();
 	const assetToModule = new Map<string, string>();
-	const meta = modelMetadata(graph);
+	const meta = readMetadata(graph);
 	const arch = meta.arch;
 	if (!arch || arch.modules.length === 0) {
 		return {
@@ -458,8 +458,8 @@ function diffAffectedIds(
 	}
 
 	// 3. Context looseEdges & guides
-	const beforeMeta = modelMetadata(beforeGraph);
-	const afterMeta = modelMetadata(afterGraph);
+	const beforeMeta = readMetadata(beforeGraph);
+	const afterMeta = readMetadata(afterGraph);
 	const edgeIds: string[] = [];
 	if (!isGroupAction) {
 		const beforeEdges = new Map(
@@ -543,7 +543,7 @@ function diffAffectedIds(
 
 /** World-space bounding box matching `projectAuthoringScene` (meshes, loose edges, guides). */
 function computeWorldBounds(graph: BomcGraph): ModelOpsBounds | null {
-	const metadata = modelMetadata(graph);
+	const metadata = readMetadata(graph);
 	let minX = Number.POSITIVE_INFINITY;
 	let minY = Number.POSITIVE_INFINITY;
 	let minZ = Number.POSITIVE_INFINITY;
@@ -593,6 +593,13 @@ function computeWorldBounds(graph: BomcGraph): ModelOpsBounds | null {
 	};
 }
 
+function sameRows(left: BomcGraph, right: BomcGraph): boolean {
+	return left.documentId === right.documentId && left.name === right.name
+		&& left.rootDefinitionId === right.rootDefinitionId && left.rootInstanceId === right.rootInstanceId
+		&& (['materials', 'definitions', 'meshes', 'instances'] as const).every((table) =>
+			left[table].length === right[table].length && left[table].every((row, index) => row === right[table][index]));
+}
+
 /**
  * Plan a C11 `model_ops` call without mutating `graph`.
  * When `graph` contains `arch.modules`, runs a scratch preflight across `ops[0..k]` so
@@ -605,7 +612,9 @@ export function planModelOps(
 	startSequence = nextModelSequence(graph)
 ): ModelOpsPlan {
 	const args = validateArgs(rawArgs);
-	const initialArch = modelMetadata(graph).arch;
+	/** Edits built by the preflight, with the exact graph and sequence they were built for. */
+	const preflight: { graph: BomcGraph; edit: ReturnType<typeof buildModelEdit> }[] = [];
+	const initialArch = readMetadata(graph).arch;
 	if (initialArch && initialArch.modules.length > 0) {
 		const scratch = BomcDocument.fromGraph(graph);
 		try {
@@ -617,6 +626,7 @@ export function planModelOps(
 				try {
 					const edit = buildModelEdit(stagedGraph, op.path ?? [], lowerOpToAction(op), startSequence + index);
 					scratch.transact(edit.forward);
+					preflight[index] = { graph: stagedGraph, edit };
 				} catch {
 					// Non-MANAGED_MODULE command failures at step `index` are surfaced cleanly by stageAndCommit as INVALID_COMMAND { opIndex: index }.
 					break;
@@ -642,7 +652,10 @@ export function planModelOps(
 		const action = lowerOpToAction(op);
 		const isLast = index === args.ops.length - 1;
 		return (stagedGraph, sequence) => {
-			const edit = buildModelEdit(stagedGraph, path, action, sequence);
+			// Building is a pure function of its input rows and sequence, so an identical input reuses the edit.
+			const planned = preflight[index];
+			const edit = planned && sequence === startSequence + index && sameRows(planned.graph, stagedGraph)
+				? planned.edit : buildModelEdit(stagedGraph, path, action, sequence);
 			const probe = BomcDocument.fromGraph(stagedGraph);
 			let afterGraph: BomcGraph;
 			try {

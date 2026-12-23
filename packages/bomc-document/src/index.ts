@@ -1,4 +1,4 @@
-export { BomcDocument, BomcDocumentError } from './document.js';
+export { BomcDocument, BomcDocumentError, CheckedFaces, freezeRow, isImmutableRow } from './document.js';
 export type {
 	BomcDocumentErrorCode,
 	BomcGraph,

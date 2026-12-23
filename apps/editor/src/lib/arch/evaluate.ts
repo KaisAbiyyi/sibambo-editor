@@ -97,15 +97,18 @@ export function evaluateModule(module: ArchModule, kernel: Kernel = sharedKernel
 	validateArchModule(module);
 	const hash = sha256Hex(canonicalJson(module));
 	const policy = options.staggered ?? (options.purpose === 'write' ? 'reject' : 'report');
-	const cacheKey = `${hash}:${policy}`; // the policy changes the outcome, so it is part of the key
+	// The revision number never reaches the geometry, so the next revision reuses this one's result.
+	const cacheKey = canonicalJson({ ...module, revision: 0 });
 	const useCache = options.cache !== false;
 	const cache = caches.get(kernel) ?? new Map<string, EvaluatedModule>();
 	caches.set(kernel, cache);
 	const hit = useCache ? cache.get(cacheKey) : undefined;
-	if (hit) {
+	// The policy only decides whether a staggered continuation is an error; without one the results are the same.
+	if (hit && (policy === 'report' || hit.diagnostics.length === 0)) {
+		const result = hit.hash === hash ? hit : { ...hit, hash };
 		cache.delete(cacheKey);
-		cache.set(cacheKey, hit);
-		return hit;
+		cache.set(cacheKey, result);
+		return result;
 	}
 	let result: EvaluatedModule;
 	try {

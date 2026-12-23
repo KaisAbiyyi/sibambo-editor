@@ -163,7 +163,7 @@ function assertAdmittedNext(graph: BomcGraph, edits: readonly DocumentEdit[], mo
 	const doc = BomcDocument.fromGraph(graph);
 	try {
 		doc.transact(edits);
-		const nextGraph = structuredClone(doc.snapshot().graph);
+		const nextGraph = doc.snapshot().graph;
 		const valid = validateAuthoringDocument(nextGraph);
 		if (!valid.editable) throw invalidGeometry(`ADMISSION:${valid.reason}`).withModule(moduleId);
 		return nextGraph;

@@ -1,4 +1,5 @@
 import { ShapeUtils, Vector2 } from 'three';
+import { CheckedFaces, freezeRow, isImmutableRow } from '@sibambo/bomc-document/document';
 import type { BomcGraph, DocumentEdit, Face, Mesh, SolidMaterial } from '@sibambo/bomc-document';
 import type { AuthoringPoint, AuthoringJournalEntry } from './protocol.js';
 import { AuthoringPolygonError, MIN_AUTHORING_EDGE_METRES, preparePolygon, type Point3 } from './polygon.js';
@@ -44,7 +45,15 @@ function sameTuple(left: readonly number[], right: readonly number[]) {
 	return left.length === right.length && left.every((value, index) => Object.is(value, right[index]));
 }
 function jsonLabel(values: readonly unknown[]) { return JSON.stringify(values); }
-function tupleLabel(face: Face): unknown[] | null {
+const tupleLabels = new WeakMap<Face, readonly unknown[] | null>();
+function tupleLabel(face: Face): readonly unknown[] | null {
+	const known = tupleLabels.get(face);
+	if (known !== undefined) return known;
+	const label = parseTupleLabel(face);
+	if (isImmutableRow(face)) tupleLabels.set(face, label && Object.freeze(label));
+	return label;
+}
+function parseTupleLabel(face: Face): unknown[] | null {
 	if (face.label === null) return null;
 	try {
 		const parsed: unknown = JSON.parse(face.label);
@@ -774,7 +783,8 @@ export function buildFaceLoopEdit(
 		);
 		nextFaces = [...base.faces.filter((existing) => existing.id !== hostFace.id), splitHost, face];
 	}
-	const nextMesh = withSortedFaces(base, nextFaces);
+	// Owned by this edit from here on, so the checks below are remembered for later passes.
+	const nextMesh = freezeRow(withSortedFaces(base, nextFaces));
 	const edit = editsForFaceAppend(graph, definitionIndex, previousMesh, nextMesh, materialPolicy.material, materialPolicy.add);
 	const validation = validateEditableSubset(graphAfterEdits(graph, edit.forward));
 	if (!validation.editable) invalid(`Face loop is outside the supported authoring topology: ${validation.reason}`);
@@ -2010,7 +2020,30 @@ function v2SequenceForFace(graph: BomcGraph, face: Face): number | null {
 	return null;
 }
 
+/** Faces whose rings, polygon and hole triangulation already passed at these exact coordinates. */
+const polygonCheckedFaces = new CheckedFaces();
+/** Result for one immutable mesh. It also depends on the document ID and the materials offered. */
+const subsetResults = new WeakMap<Mesh, { documentId: string; materials: readonly SolidMaterial[]; result: EditableSubsetResult }>();
+
 function validateTopologyEditableSubset(graph: BomcGraph): EditableSubsetResult {
+	const mesh = graph.meshes.length === 1 ? graph.meshes[0]! : null;
+	if (!mesh || !isImmutableRow(mesh)) return checkTopologyEditableSubset(graph);
+	const known = subsetResults.get(mesh);
+	if (known && known.documentId === graph.documentId && known.materials.length === graph.materials.length
+		&& known.materials.every((material, index) => material === graph.materials[index])) {
+		// Everything outside the mesh and its materials is still checked every time.
+		try { validateRootForTopologyEditing(graph); }
+		catch (error) { return { editable: false, reason: error instanceof Error ? error.message : 'Application authoring topology validation failed.' }; }
+		return known.result;
+	}
+	const result = checkTopologyEditableSubset(graph);
+	if (result.editable && graph.materials.every(isImmutableRow)) {
+		subsetResults.set(mesh, { documentId: graph.documentId, materials: [...graph.materials], result });
+	}
+	return result;
+}
+
+function checkTopologyEditableSubset(graph: BomcGraph): EditableSubsetResult {
 	try {
 		const { mesh } = validateRootForTopologyEditing(graph);
 		if (!mesh) return { editable: true, entities: [] };
@@ -2041,6 +2074,10 @@ function validateTopologyEditableSubset(graph: BomcGraph): EditableSubsetResult 
 				if (!v2 && !legacy) return { editable: false, reason: `Face ${face.id} has an unsupported authoring label.` };
 				const rings = [face.outer, ...face.holes];
 				const ringVertices = rings.flatMap((ring) => [...ring]);
+				if (polygonCheckedFaces.has(face, mesh.positions)) {
+					for (const vertex of ringVertices) usedVertices.add(vertex);
+					continue;
+				}
 				const expectedTriangleCount = ringVertices.length + 2 * face.holes.length - 2;
 				const validTriangleLength = face.holes.length === 0
 					? face.triangles.length === expectedTriangleCount * 3
@@ -2068,6 +2105,7 @@ function validateTopologyEditableSubset(graph: BomcGraph): EditableSubsetResult 
 					catch (error) { return { editable: false, reason: `Face ${face.id} holes could not be triangulated: ${error instanceof Error ? error.message : 'triangulation failed'}` }; }
 					if (!sameTuple(face.triangles, expected)) return { editable: false, reason: `Face ${face.id} hole triangulation is not canonical.` };
 				}
+				polygonCheckedFaces.add(face, mesh.positions);
 			}
 		if (usedVertices.size !== mesh.positions.length / 3) return { editable: false, reason: 'Mesh contains orphan vertex positions.' };
 		try { buildAuthoringTopology(mesh); }
@@ -2135,7 +2173,7 @@ export function validateEditableSubset(graph: BomcGraph): EditableSubsetResult {
 				return { editable: false, reason: 'Mesh faces are not in canonical code-unit ID order.' };
 			}
 		}
-		const grouped = new Map<string, { sequence: number; labels: unknown[][]; faces: Face[] }>();
+		const grouped = new Map<string, { sequence: number; labels: (readonly unknown[])[]; faces: Face[] }>();
 		for (const face of mesh.faces) {
 			const label = tupleLabel(face);
 			if (!label || label[0] !== SHAPE_SCHEMA || (label[1] !== 'rectangle' && label[1] !== 'extrusion')

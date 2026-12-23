@@ -26,8 +26,23 @@ function exactKeys(value: unknown, keys: string): value is Record<string, unknow
 	return !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join(',') === keys;
 }
 
-/** Order of checks follows the plan (C9a steps 1–9). */
-export function validateArchMetadata(value: unknown, graph: BomcGraph): asserts value is ArchMetadata {
+/** Deep-frozen values whose graph-independent checks passed, with the document ID they passed for. */
+const checkedValues = new WeakMap<object, string>();
+
+/** Order of checks follows the plan (C9a steps 1–9). `frozen` promises that `value` can never change. */
+export function validateArchMetadata(value: unknown, graph: BomcGraph, frozen = false): asserts value is ArchMetadata {
+	if (!frozen || typeof value !== 'object' || value === null || checkedValues.get(value) !== graph.documentId) {
+		validateArchValue(value, graph);
+		if (frozen) checkedValues.set(value, graph.documentId);
+	}
+	const instances = new Map(graph.instances.map((instance) => [instance.id, instance]));
+	for (const entry of (value as ArchMetadata).modules) {
+		const instance = instances.get(entry.instanceId);
+		if (instance && instance.kind !== 'group') reject(`entry for ${entry.module.moduleId} must point at a group container.`);
+	}
+}
+
+function validateArchValue(value: unknown, graph: BomcGraph): asserts value is ArchMetadata {
 	if (!exactKeys(value, 'modules,schema') || value.schema !== ARCH_SCHEMA) reject('expected {schema:"sibambo-arch-v2", modules:[...]}.');
 	const modules = value.modules;
 	if (!Array.isArray(modules) || modules.length > MAX_ARCH_MODULES) reject(`modules must be an array of at most ${MAX_ARCH_MODULES} entries.`);
@@ -53,10 +68,6 @@ export function validateArchMetadata(value: unknown, graph: BomcGraph): asserts 
 		previousModuleId = moduleId;
 	});
 	if (utf8Bytes(JSON.stringify(value)) > MAX_ARCH_BYTES) reject('the arch value exceeds 512 KiB.');
-	for (const entry of modules as ArchEntry[]) {
-		const instance = graph.instances.find((candidate) => candidate.id === entry.instanceId);
-		if (instance && instance.kind !== 'group') reject(`entry for ${entry.module.moduleId} must point at a group container.`);
-	}
 }
 
 /** Canonical digest input for A5 `bakedMeshSha256` (sorted keys over {positions, faces}). */

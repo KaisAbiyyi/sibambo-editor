@@ -1,5 +1,6 @@
 import { Matrix3, Matrix4, Vector3 } from 'three';
-import type { Mesh } from '@sibambo/bomc-document';
+import { isImmutableRow } from '@sibambo/bomc-document/document';
+import type { Face, Mesh } from '@sibambo/bomc-document';
 import type { AuthoringPoint } from './protocol.js';
 import { AuthoringGeometryError, faceFromRing } from './geometry.js';
 
@@ -8,8 +9,33 @@ export function normalThrough(normal: AuthoringPoint, matrix: Matrix4): Authorin
 	return [value.x || 0, value.y || 0, value.z || 0];
 }
 
-/** Affine conversion owns both the normal covector and reflected winding. */
+const IDENTITY = new Matrix4();
+const identityResults = new WeakMap<Mesh, Mesh>();
+const same = (left: readonly number[], right: readonly number[]) =>
+	left === right || (left.length === right.length && left.every((value, index) => Object.is(value, right[index])));
+const sameFace = (left: Face, right: Face) => left.label === right.label && left.frontMaterialId === right.frontMaterialId
+	&& left.hidden === right.hidden && left.surfaceCode === right.surfaceCode && left.roleCode === right.roleCode
+	&& same(left.normal, right.normal) && same(left.outer, right.outer) && same(left.triangles, right.triangles)
+	&& left.holes.length === right.holes.length && left.holes.every((ring, index) => same(ring, right.holes[index]!));
+
+/**
+ * Affine conversion owns both the normal covector and reflected winding. Under the identity
+ * matrix the same values are computed, but rows whose values did not change keep their identity.
+ */
 export function meshThrough(mesh: Mesh, matrix: Matrix4): Mesh {
+	if (!matrix.equals(IDENTITY)) return convertMesh(mesh, matrix);
+	const known = identityResults.get(mesh);
+	if (known) return known;
+	const converted = convertMesh(mesh, matrix);
+	const positions = same(converted.positions, mesh.positions) ? mesh.positions : converted.positions;
+	const faces = converted.faces.map((face, index) => sameFace(face, mesh.faces[index]!) ? mesh.faces[index]! : face);
+	const result = positions === mesh.positions && faces.every((face, index) => face === mesh.faces[index])
+		? mesh : { ...converted, positions, faces };
+	if (result === mesh && isImmutableRow(mesh)) identityResults.set(mesh, mesh);
+	return result;
+}
+
+function convertMesh(mesh: Mesh, matrix: Matrix4): Mesh {
 	const positions: number[] = [];
 	for (let i = 0; i < mesh.positions.length; i += 3)
 		positions.push(...new Vector3(mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]).applyMatrix4(matrix).toArray());
