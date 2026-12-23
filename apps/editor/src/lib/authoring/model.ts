@@ -1,4 +1,5 @@
 import { Matrix4, Vector3 } from 'three';
+import { validateTextureMetadata, type TextureMetadata } from './textures.js';
 import { freezeRow, isImmutableRow } from '@sibambo/bomc-document/document';
 import type { BomcGraph, DocumentEdit, Face, Instance, Mesh } from '@sibambo/bomc-document';
 import {
@@ -34,6 +35,8 @@ export type ModelMetadata = {
 	organization?: ModelOrganization;
 	/** SIB-MCP-MODELING-001 v2.1 A20: parametric agent modules; validated by arch/metadata.ts. */
 	arch?: ArchMetadata;
+	/** Textures of painted materials; absent when there are none. */
+	textures?: TextureMetadata;
 };
 type MutableGraph = Omit<BomcGraph, 'materials' | 'definitions' | 'meshes' | 'instances'> & {
 	materials: BomcGraph['materials'][number][];
@@ -103,13 +106,17 @@ function validatedMetadata(graph: BomcGraph): ModelMetadata {
 		metadata.schema !== SCHEMA ||
 		!Array.isArray(metadata.guides) ||
 		!Array.isArray(metadata.looseEdges) ||
-		!['guides,looseEdges,schema','guides,looseEdges,organization,schema','arch,guides,looseEdges,schema','arch,guides,looseEdges,organization,schema'].includes(Object.keys(metadata).sort().join(','))
+		Object.keys(metadata).some((key) => !['schema', 'guides', 'looseEdges', 'organization', 'arch', 'textures'].includes(key))
 	)
 		return fail('Unsupported authoring metadata schema.');
 	if(metadata.organization!==undefined)validateOrganization(metadata.organization,graph);
 	if (metadata.arch !== undefined) {
 		try { validateArchMetadata(metadata.arch, graph, true); }
 		catch (error) { fail(error instanceof Error ? error.message : 'Unsupported arch metadata.'); }
+	}
+	if (metadata.textures !== undefined) {
+		try { validateTextureMetadata(metadata.textures, graph); }
+		catch (error) { fail(error instanceof Error ? error.message : 'Unsupported texture metadata.'); }
 	}
 	const ids = new Set<string>();
 	const definitionIds = new Set(graph.definitions.map((definition) => definition.id));
@@ -998,6 +1005,7 @@ export function buildModelEdit(
 		if(!selectedFaces.size&&!selectedInstances.size)fail('Paint needs active-context faces or containers.');
 		const material={id:alloc('material'),name:action.name.trim(),displayName:null,rgba:action.rgba,opacityU16:action.opacityU16};
 		if(!isAuthoredMaterial(next,material))fail('Invalid solid material.');next.materials.push(material);
+		if(action.texture)metadata.textures={version:1,items:[...(metadata.textures?.items??[]),{materialId:material.id,...action.texture}]};
 		const mesh=ownerMesh();if(mesh)setMesh(owner,{...mesh,faces:mesh.faces.map(f=>selectedFaces.has(f.id)?{...f,frontMaterialId:action.side==='back'?f.frontMaterialId:material.id,backMaterialId:action.side==='front'?f.backMaterialId:material.id}:f)});
 		for(const instance of next.instances)if(selectedInstances.has(instance.id))instance.materialId=material.id;
 	} else if(action.type==='tag-create') {
@@ -1069,6 +1077,12 @@ export function buildModelEdit(
 	metadata.guides = metadata.guides.filter((g) => reachable.has(g.ownerDefinitionId));
 	metadata.looseEdges = metadata.looseEdges.filter((g) => reachable.has(g.ownerDefinitionId));
 	if(metadata.organization){org.assignments=org.assignments.filter(a=>next.instances.some(i=>i.id===a.instanceId));metadata.organization=org;}
+	if (metadata.textures) {
+		const kept = new Set(next.materials.map((material) => material.id));
+		const items = metadata.textures.items.filter((item) => kept.has(item.materialId)).sort((a, b) => cmp(a.materialId, b.materialId));
+		if (items.length) metadata.textures = { version: 1, items };
+		else delete metadata.textures;
+	}
 	next.instances.find((i) => i.id === next.rootInstanceId)!.label = JSON.stringify(metadata);
 	for (const field of ['materials', 'definitions', 'meshes', 'instances'] as const)
 		next[field].sort((a, b) => cmp(a.id, b.id));

@@ -1,3 +1,4 @@
+import { isMaterialTexture, type MaterialTexture } from './textures.js';
 import type {
 	BomcDocumentErrorCode,
 	BomcGraph,
@@ -38,7 +39,7 @@ export type ModelAction =
 	| { type: 'asset-create'; instanceId: string; name: string }
 	| { type: 'asset-insert'; assetId: string; point: AuthoringPoint }
 	| { type: 'asset-delete'; assetId: string }
-	| { type: 'paint'; selection: readonly ModelSelection[]; name: string; rgba: readonly [number,number,number,number]; opacityU16: number; side: 'front' | 'back' | 'both' }
+	| { type: 'paint'; selection: readonly ModelSelection[]; name: string; rgba: readonly [number,number,number,number]; opacityU16: number; side: 'front' | 'back' | 'both'; texture?: MaterialTexture }
 	| { type: 'guide'; start: AuthoringPoint; end: AuthoringPoint; guideKind: 'line' | 'point' }
 	| { type: 'clear-guides' };
 export type AuthoringCommand = FlatAuthoringCommand | { kind: 'MODEL_EDIT'; path: readonly string[]; action: ModelAction };
@@ -292,7 +293,7 @@ function isModelAction(value: unknown): value is ModelAction {
 	if(value.type==='asset-create')return hasExactKeys(value,['type','instanceId','name'])&&typeof value.instanceId==='string'&&name(value.name);
 	if(value.type==='asset-insert')return hasExactKeys(value,['type','assetId','point'])&&typeof value.assetId==='string'&&isPoint(value.point);
 	if(value.type==='asset-delete')return hasExactKeys(value,['type','assetId'])&&typeof value.assetId==='string';
-	if(value.type==='paint')return hasExactKeys(value,['type','selection','name','rgba','opacityU16','side'])&&selection(value.selection)&&name(value.name)&&Array.isArray(value.rgba)&&value.rgba.length===4&&value.rgba.every(v=>Number.isInteger(v)&&v>=0&&v<=255)&&Number.isInteger(value.opacityU16)&&Number(value.opacityU16)>=0&&Number(value.opacityU16)<=65535&&['front','back','both'].includes(String(value.side));
+	if(value.type==='paint')return hasExactKeys(value,['type','selection','name','rgba','opacityU16','side',...(value.texture===undefined?[]:['texture'])])&&(value.texture===undefined||isMaterialTexture(value.texture))&&selection(value.selection)&&name(value.name)&&Array.isArray(value.rgba)&&value.rgba.length===4&&value.rgba.every(v=>Number.isInteger(v)&&v>=0&&v<=255)&&Number.isInteger(value.opacityU16)&&Number(value.opacityU16)>=0&&Number(value.opacityU16)<=65535&&['front','back','both'].includes(String(value.side));
 	if (value.type === 'guide') return hasExactKeys(value,['type','start','end','guideKind']) && isPoint(value.start) && isPoint(value.end) && ['line','point'].includes(String(value.guideKind));
 	if (value.type === 'clear-guides') return hasExactKeys(value,['type']);
 	if (value.type === 'transform') {

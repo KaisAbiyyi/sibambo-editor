@@ -18,7 +18,18 @@
       "properties": {
         "materialId": { "type": "string", "pattern": "^(?!sib-)[a-z][a-z0-9-]{0,63}$" },
         "rgba": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "integer", "minimum": 0, "maximum": 255 } },
-        "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "texture": { "$ref": "#/$defs/texture" }
+      }
+    },
+    "texture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key"],
+      "properties": {
+        "key": { "enum": ["brick", "plaster", "concrete", "stone", "wood-plank", "wood", "roof-tile", "roof-metal", "ceramic", "terrazzo", "grass", "paving", "gravel"] },
+        "size": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0.05, "maximum": 20 } },
+        "rotation": { "type": "number", "minimum": 0, "exclusiveMaximum": 360 }
       }
     },
     "wall": {

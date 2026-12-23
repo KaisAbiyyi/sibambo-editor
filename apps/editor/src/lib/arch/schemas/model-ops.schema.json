@@ -741,6 +741,16 @@
               "minimum": 0,
               "maximum": 65535
             },
+            "texture": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key"],
+              "properties": {
+                "key": { "enum": ["brick", "plaster", "concrete", "stone", "wood-plank", "wood", "roof-tile", "roof-metal", "ceramic", "terrazzo", "grass", "paving", "gravel"] },
+                "size": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0.05, "maximum": 20 } },
+                "rotation": { "type": "number", "minimum": 0, "exclusiveMaximum": 360 }
+              }
+            },
             "side": {
               "enum": [
                 "front",

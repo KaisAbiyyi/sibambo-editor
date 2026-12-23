@@ -3,6 +3,7 @@
  * Structural rules come from the generated AJV validator; this file adds the
  * semantic checks JSON Schema cannot express.
  */
+import type { MaterialTexture } from '../authoring/textures.js';
 import validateArchModuleSchema from './arch-module-v2.validator.generated.js';
 
 export const BUILT_IN_MATERIAL_IDS = Object.freeze(['sib-default', 'sib-frame', 'sib-glass', 'sib-door'] as const);
@@ -15,7 +16,7 @@ export type ArchModule = {
 	revision: number;
 	name?: string;
 	transform: number[];
-	materials: { materialId: string; rgba: number[]; opacity: number }[];
+	materials: { materialId: string; rgba: number[]; opacity: number; texture?: MaterialTexture }[];
 	elements: ArchElement[];
 };
 
