@@ -92,11 +92,19 @@ export class ModelingController {
 			this.options.contextChanged();
 		}
 		const owner = contextTransform(graph, this.state.path).definitionId;
+		const managedDefs = new Set(
+			(modelMetadata(graph).arch?.modules ?? [])
+				.map((m) => graph.instances.find((i) => i.id === m.instanceId))
+				.filter((i): i is NonNullable<typeof i> => !!i && i.ownerDefinitionId === owner)
+				.map((i) => i.definitionId),
+		);
 		this.state.selection = this.state.selection.filter((s) =>
 			s.type === 'instance'
 				? graph.instances.some((i) => i.id === s.id && i.ownerDefinitionId === owner)
 				: s.type === 'face'
-					? graph.meshes.some((m) => m.definitionId === owner && m.faces.some((f) => f.id === s.id))
+					? graph.meshes.some(
+							(m) => (m.definitionId === owner || managedDefs.has(m.definitionId)) && m.faces.some((f) => f.id === s.id),
+						)
 					: true,
 		);
 		this.draw();
@@ -266,6 +274,8 @@ export class ModelingController {
 				selection: ModelSelection;
 				points: AuthoringPoint[];
 				edges: { start: AuthoringPoint; end: AuthoringPoint }[];
+				/** Set on faces of a managed child: the container a box selection picks instead. */
+				managedBy?: string;
 			}[] = [];
 		const flat = contextGraph(graph, this.state.path, true),
 			mesh = flat.meshes[0];
@@ -290,8 +300,10 @@ export class ModelingController {
 			bucket.push(occurrence);
 			descendants.set(childId, bucket);
 		}
+		const managedInstanceIds = new Set((modelMetadata(graph).arch?.modules ?? []).map((m) => m.instanceId));
 		for (const child of graph.instances.filter((i) => i.ownerDefinitionId === context.definitionId)) {
 			const occurrences = descendants.get(child.id) ?? [];
+			const isManaged = managedInstanceIds.has(child.id);
 			const points: AuthoringPoint[] = [],
 				edges: { start: AuthoringPoint; end: AuthoringPoint }[] = [];
 			for (const occurrence of occurrences) {
@@ -299,6 +311,16 @@ export class ModelingController {
 				if (mesh) {
 					for (let i = 0; i < mesh.positions.length / 3; i++) points.push(xyz(mesh, i));
 					edges.push(...meshEdges(mesh));
+					if (isManaged) {
+						for (const face of mesh.faces) {
+							targets.push({
+								selection: { type: 'face', id: face.id },
+								points: [face.outer, ...face.holes].flat().map((v) => xyz(mesh, v)),
+								edges: meshEdges({ ...mesh, faces: [face] }),
+								managedBy: child.id,
+							});
+						}
+					}
 				}
 			}
 			targets.push({ selection: { type: 'instance', id: child.id }, points, edges });
@@ -310,23 +332,34 @@ export class ModelingController {
 		}
 		return targets;
 	}
-	private pick(x: number, y: number): ModelSelection | null {
+	pick(x: number, y: number): ModelSelection | null {
 		const graph = this.options.checkpoint()?.snapshot.graph,
 			viewport = this.options.viewport();
 		if (!graph || !viewport) return null;
 		const ray = viewport.rayFromScreen(x, y);
 		if (!ray) return null;
-		let best: { selection: ModelSelection; distance: number } | null = null;
+		const managedInstanceIds = new Set((modelMetadata(graph).arch?.modules ?? []).map((m) => m.instanceId));
+		let best: { selection: ModelSelection; distance: number; managed: boolean } | null = null;
 		for (const occurrence of modelOccurrences(graph)) {
 			if (!this.state.path.every((id, i) => occurrence.path[i] === id)) continue;
 			const hit = nearestAuthoringFaceHit(definitionGraph(graph, occurrence.definitionId, occurrence.matrix), ray);
 			if (!hit) continue;
+			const isDirectManaged =
+				occurrence.path.length === this.state.path.length + 1 &&
+				managedInstanceIds.has(occurrence.path[this.state.path.length]!);
+			const isInsideManaged =
+				occurrence.path.length === this.state.path.length &&
+				this.state.path.length > 0 &&
+				managedInstanceIds.has(this.state.path.at(-1)!);
 			const selection: ModelSelection =
-				occurrence.path.length > this.state.path.length
+				occurrence.path.length > this.state.path.length && !isDirectManaged
 					? { type: 'instance', id: occurrence.path[this.state.path.length]! }
 					: { type: 'face', id: hit.face.id };
-			if (!best || hit.distance < best.distance) best = { selection, distance: hit.distance };
+			if (!best || hit.distance < best.distance) {
+				best = { selection, distance: hit.distance, managed: isDirectManaged || isInsideManaged };
+			}
 		}
+		if (best?.managed) return best.selection;
 		for (const target of this.targets(graph))
 			for (const edge of target.edges) {
 				if (target.selection.type === 'instance') continue;
@@ -493,7 +526,10 @@ export class ModelingController {
 				}
 				return true;
 			};
-			for (const target of this.targets(graph)) {
+			// Edits act on the active context, so a box picks a managed module as its container, never as loose faces.
+			const targets = this.targets(graph);
+			for (const target of targets) {
+				if (target.managedBy) continue;
 				const points = target.points
 					.map((p) => viewport.projectWorldToScreen(p))
 					.filter((p): p is NonNullable<typeof p> => p !== null);
@@ -517,8 +553,11 @@ export class ModelingController {
 					[x0, y1],
 					[x1, y1],
 				]) {
-					const face = this.pick(x!, y!);
-					if (face && !picked.some((s) => key(s) === key(face))) picked.push(face);
+					const hit = this.pick(x!, y!);
+					if (!hit) continue;
+					const container = targets.find((t) => t.managedBy && key(t.selection) === key(hit))?.managedBy;
+					const selected: ModelSelection = container ? { type: 'instance', id: container } : hit;
+					if (!picked.some((s) => key(s) === key(selected))) picked.push(selected);
 				}
 			}
 			if (!picked.length) this.state.message = crossing ? BOX_TOUCHED_NOTHING : BOX_HOLDS_NOTHING;

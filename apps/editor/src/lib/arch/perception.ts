@@ -69,7 +69,19 @@ export function parseSceneArgs(raw: Record<string, unknown>) {
 const pathText = (path: readonly string[]): string => (path.length ? path.join(' > ') : 'model root');
 
 type SelectionRow =
-	| { type: 'face'; id: string; found: boolean; element: string | null; role: string | null; face: string | null; path: string[] }
+	| {
+			type: 'face';
+			id: string;
+			found: boolean;
+			element: string | null;
+			moduleId: string | null;
+			elementId: string | null;
+			kind: ArchElement['kind'] | null;
+			hostWallId: string | null;
+			role: string | null;
+			face: string | null;
+			path: string[];
+	  }
 	| { type: 'instance'; id: string; found: boolean; name: string | null; moduleId: string | null }
 	| { type: 'edge'; start: P3; end: P3 };
 
@@ -77,8 +89,10 @@ type SelectionRow =
 function selectionRows(scene: ReadScene, context: AgentContext): SelectionRow[] {
 	let definitionId: string | null = null;
 	let matrix: Matrix4 | null = null;
+	let validContext = false;
 	try {
 		({ definitionId, matrix } = contextTransform(scene.graph, context.path));
+		validContext = true;
 	} catch {
 		// The edit context vanished between the owner's click and this read; ids are then reported as not found.
 	}
@@ -94,10 +108,41 @@ function selectionRows(scene: ReadScene, context: AgentContext): SelectionRow[] 
 			return { type: 'instance', id: s.id, found, name: found ? instance.name : null, moduleId: found ? (scene.managedByInstance.get(s.id) ?? null) : null };
 		}
 		const mesh = definitionId === null ? undefined : scene.meshByDefinition.get(definitionId);
-		const found = !!mesh?.faces.some((f) => f.id === s.id);
-		const ref = found && moduleId !== null ? scene.modules.get(moduleId)!.faces.find((f) => f.graphFaceId === s.id) : undefined;
+		let found = !!mesh?.faces.some((f) => f.id === s.id);
+		let matchedModuleId: string | null = found ? moduleId : null;
+		let ref = found && moduleId !== null ? scene.modules.get(moduleId)!.faces.find((f) => f.graphFaceId === s.id) : undefined;
+		if (!found && validContext && moduleId === null) {
+			for (const read of scene.modules.values()) {
+				if (read.path.length <= context.path.length || !context.path.every((id, i) => read.path[i] === id)) continue;
+				const hit = read.faces.find((f) => f.graphFaceId === s.id);
+				if (hit) {
+					found = true;
+					matchedModuleId = read.moduleId;
+					ref = hit;
+					break;
+				}
+				if (read.record.instance) {
+					const modMesh = scene.meshByDefinition.get(read.record.instance.definitionId);
+					if (modMesh?.faces.some((f) => f.id === s.id)) {
+						found = true;
+						matchedModuleId = read.moduleId;
+						break;
+					}
+				}
+			}
+		}
+		const elementObj = ref ? scene.modules.get(ref.moduleId)?.module.elements.find((e) => e.elementId === ref!.face.elementId) : undefined;
 		return {
-			type: 'face', id: s.id, found, element: ref ? `${ref.moduleId}:${ref.face.elementId}` : null, role: ref?.face.role ?? null, face: ref?.id ?? null,
+			type: 'face',
+			id: s.id,
+			found,
+			element: ref ? `${ref.moduleId}:${ref.face.elementId}` : null,
+			moduleId: ref ? ref.moduleId : matchedModuleId,
+			elementId: ref ? ref.face.elementId : null,
+			kind: elementObj?.kind ?? null,
+			hostWallId: elementObj?.kind === 'opening' ? (elementObj.hostElementId as string) : null,
+			role: ref?.face.role ?? null,
+			face: ref?.id ?? null,
 			path: [...context.path]
 		};
 	});
@@ -406,6 +451,18 @@ function instanceSummary(scene: ReadScene, occurrence: Occurrence, occurrences: 
 	const materials = new Set((mesh?.faces ?? []).flatMap((f) => [f.frontMaterialId, f.backMaterialId]).concat(instance.materialId).flatMap((m) => scene.materialName(m) ?? []));
 	const moduleId = scene.managedByInstance.get(id) ?? null;
 	const read = moduleId === null ? null : scene.modules.get(moduleId)!;
+	const managedChildren =
+		read && children.length === 0
+			? [...read.module.elements]
+					.sort((a, b) => cmp(a.elementId, b.elementId))
+					.map((e) => ({
+						id: `${read.moduleId}:${e.elementId}`,
+						kind: e.kind,
+						name: e.kind === 'space' ? (e.name as string) : e.elementId,
+						...(e.kind === 'opening' ? { hostWallId: e.hostElementId as string } : {})
+					}))
+			: null;
+	const childRows = managedChildren ?? children.map((c) => ({ id: c.id, kind: c.kind, name: c.name }));
 	return {
 		type: 'instance' as const, id, kind: instance.kind, name: instance.name, frame: 'world',
 		definition: { id: occurrence.definitionId, name: scene.definitionById.get(occurrence.definitionId)?.name ?? '' },
@@ -414,7 +471,7 @@ function instanceSummary(scene: ReadScene, occurrence: Occurrence, occurrences: 
 		// A managed container's matrix already holds CONVENTION · T; its placement is the module transform T.
 		placement: placementRow(read ? decompose(TO_Z_UP.clone().multiply(occurrence.matrix)) : freeformPlacement(occurrence.matrix)),
 		faces: mesh?.faces.length ?? 0, subtreeFaces: sum?.faces ?? 0,
-		children: children.slice(0, CHILD_LIMIT).map((c) => ({ id: c.id, kind: c.kind, name: c.name })), hiddenChildren: Math.max(0, children.length - CHILD_LIMIT),
+		children: childRows.slice(0, CHILD_LIMIT), hiddenChildren: Math.max(0, childRows.length - CHILD_LIMIT),
 		materials: [...materials].sort(cmp), tag: scene.tagOf(id), visible: id === scene.graph.rootInstanceId || scene.visible(id)
 	};
 }
