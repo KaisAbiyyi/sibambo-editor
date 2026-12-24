@@ -26,7 +26,7 @@
  const face=()=>view.selection.find(s=>s.type==='face');
 </script>
 <details class="modeling-panel">
- <summary>Modeling <span>{view.selection.length} selected · {view.path.length?'Editing container':'Model root'}</span></summary>
+ <summary>Modeling <span>{view.selection.length} selected · {view.path.length?'Editing container':'Model root'}</span>{#if view.message}<small role="status">{view.message}</small>{/if}</summary>
  <div class="modeling-content">
   <div class="row" aria-label="Modeling tools">
    {#each ['select','erase','move','offset','inset','guide','guidepoint'] as mode}
@@ -99,11 +99,10 @@
    <div class="row"><label>Width <input aria-label="Rectangle width" bind:value={width}/></label><label>Depth <input aria-label="Rectangle depth" bind:value={depth}/></label><button disabled={disabled} onclick={()=>guard(()=>onRectangle(parseLength(width),parseLength(depth)))}>Set Rectangle Dimensions</button></div>
    <p>Click the first Rectangle corner before setting dimensions. Lengths accept m, cm, mm, ft, in and feet/inches. Arrow keys lock Line directions or the Rectangle plane: right X, left Z, up Y.</p>
   </details>
-  {#if view.message}<p role="status">{view.message}</p>{/if}
  </div>
 </details>
 <style>
  .modeling-panel{position:absolute;right:10px;top:10px;width:min(410px,calc(100% - 20px));max-height:65%;overflow:auto;z-index:8;background:var(--panel,#fff);color:var(--text,#263544);border:1px solid #ccd3dc;border-radius:6px;box-shadow:0 3px 12px #0002;font-size:12px;}
  .outliner{max-height:180px;overflow:auto;margin:6px 0}.outliner button{display:block;width:100%;text-align:left}.outliner button[aria-selected=true]{background:#dcecff}.asset{border-top:1px solid #e3e7ed;padding-top:5px}
- summary{cursor:pointer;padding:7px 9px;font-weight:600;}summary span{font-weight:400;font-size:11px;margin-left:8px}.modeling-content{padding:0 8px 7px}.row{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0}button,input,select{font:inherit;border:1px solid #c6ced9;border-radius:3px;padding:4px 6px;background:#fff;color:#263544}button{cursor:pointer}button.active{background:#dcecff;border-color:#4b8de3}button:disabled{opacity:.45;cursor:default}label{display:flex;align-items:center;gap:4px}input:not([type=checkbox]){width:67px}input[aria-label='Container name']{width:110px}p{margin:5px 0;color:#5c6b7a;font-size:11px;line-height:1.4}details details{border-top:1px solid #e3e7ed}details details summary{padding-left:0}
+ summary{cursor:pointer;padding:7px 9px;font-weight:600;}summary span{font-weight:400;font-size:11px;margin-left:8px}summary small{display:block;font-weight:400;font-size:11px;margin:3px 0 0 14px}.modeling-content{padding:0 8px 7px}.row{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0}button,input,select{font:inherit;border:1px solid #c6ced9;border-radius:3px;padding:4px 6px;background:#fff;color:#263544}button{cursor:pointer}button.active{background:#dcecff;border-color:#4b8de3}button:disabled{opacity:.45;cursor:default}label{display:flex;align-items:center;gap:4px}input:not([type=checkbox]){width:67px}input[aria-label='Container name']{width:110px}p{margin:5px 0;color:#5c6b7a;font-size:11px;line-height:1.4}details details{border-top:1px solid #e3e7ed}details details summary{padding-left:0}
 </style>

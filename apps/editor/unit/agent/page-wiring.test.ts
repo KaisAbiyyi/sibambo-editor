@@ -30,3 +30,20 @@ describe('+page.svelte agent accept wiring', () => {
 		expect(route).toMatch(/function acceptAuthoringResult\(client: AuthoringClient, acknowledged: AuthoringResult, request = generation\) \{\n\t\treturn applyAuthoringResult\(client, acknowledged, request\) !== 'stale';\n\t\}/);
 	});
 });
+
+describe('+page.svelte open and selection-box wiring', () => {
+	test('a writable file is never previewed through the Z-up import reader', () => {
+		const body = route.match(/async function openModel\([\s\S]*?\n\t\}\n/)?.[0] ?? '';
+		const inspected = body.indexOf('candidateClient.open(');
+		const imported = body.indexOf('importedViewport = await PreparedSceneViewport.mount(');
+		expect(inspected).toBeGreaterThan(0);
+		expect(imported).toBeGreaterThan(body.indexOf("inspection?.kind === 'authoring'"));
+		expect(body.indexOf("inspection?.kind === 'authoring'")).toBeGreaterThan(inspected);
+		expect(body.split('importedViewport = await PreparedSceneViewport.mount(')).toHaveLength(2);
+	});
+
+	test('dragging with Select while editing draws the box, and releasing removes it', () => {
+		expect(route).toContain('modeling.move(event);selectionBox=authoringSelectionBox(event);');
+		expect(route).toMatch(/if \(mode === 'authoring' && !pointerGesture\) \{\n\s*selectionBox = null;/);
+	});
+});
