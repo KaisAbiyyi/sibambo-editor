@@ -10,6 +10,7 @@ import {
 	type Material,
 	Mesh,
 	MeshStandardMaterial,
+	Matrix3,
 	Matrix4,
 	Vector3,
 	SRGBColorSpace
@@ -17,7 +18,9 @@ import {
 import type { BomcSnapshot, Face, Mesh as BomcMesh } from '@sibambo/bomc-document';
 import { MaterialStateManager, sourceEdgeMaterialDescriptor, type DisplayState, type ViewportBounds } from '@sibambo/viewport';
 import { isNeutralMaterial, validateEditableSubset } from './geometry.js';
-import { definitionGraph, modelMetadata, modelOccurrences, validateAuthoringDocument } from './model.js';
+import { materialTextures, TEXTURE_LIBRARY, type MaterialTexture } from './textures.js';
+import { textureFor } from './texture-art.js';
+import { definitionGraph, readMetadata, modelOccurrences, validateAuthoringDocument } from './model.js';
 
 const EMPTY_AUTHORING_BOUNDS: ViewportBounds = {
 	min: { x: -5, y: 0, z: -5 },
@@ -59,7 +62,28 @@ function vertex(mesh: BomcMesh, index: number): [number, number, number] {
 	return [mesh.positions[index * 3]!, mesh.positions[index * 3 + 1]!, mesh.positions[index * 3 + 2]!];
 }
 
-function geometryForFace(mesh: BomcMesh, face: Face): BufferGeometry {
+/**
+ * Texture coordinates from position alone, in metres: upright on walls and up the slope on roofs,
+ * and continuous from one coplanar face to the next. Only the turn and scale of the occurrence
+ * count, so moving an object carries its pattern along instead of sliding it.
+ */
+function textureCoordinates(positions: readonly number[], normal: readonly number[], texture: MaterialTexture, linear: Matrix3): number[] {
+	const n = new Vector3(normal[0], normal[1], normal[2]).applyMatrix3(linear.clone().invert().transpose()).normalize();
+	const flat = Math.abs(n.y) > 0.999;
+	const u = flat ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0).cross(n).normalize();
+	const v = flat ? new Vector3(0, 0, -1) : n.clone().cross(u);
+	const [width, height] = texture.size ?? TEXTURE_LIBRARY[texture.key].size;
+	const angle = (texture.rotation ?? 0) * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle);
+	const result: number[] = [], p = new Vector3();
+	for (let index = 0; index < positions.length; index += 3) {
+		p.set(positions[index]!, positions[index + 1]!, positions[index + 2]!).applyMatrix3(linear);
+		const a = p.dot(u), b = p.dot(v);
+		result.push((a * cos + b * sin) / width, (b * cos - a * sin) / height);
+	}
+	return result;
+}
+
+function geometryForFace(mesh: BomcMesh, face: Face, texture: MaterialTexture | null, linear: Matrix3): BufferGeometry {
 	const vertexIndices = [...new Set([face.outer, ...face.holes].flatMap((ring) => [...ring]))];
 	const localIndex = new Map(vertexIndices.map((sourceIndex, index) => [sourceIndex, index]));
 	const positions = vertexIndices.flatMap((sourceIndex) => vertex(mesh, sourceIndex));
@@ -73,6 +97,7 @@ function geometryForFace(mesh: BomcMesh, face: Face): BufferGeometry {
 	try {
 		geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
 		geometry.setAttribute('normal', new Float32BufferAttribute(normals, 3));
+		if (texture) geometry.setAttribute('uv', new Float32BufferAttribute(textureCoordinates(positions, face.normal, texture, linear), 2));
 		geometry.setIndex(indices);
 		geometry.computeBoundingSphere();
 		return geometry;
@@ -82,7 +107,7 @@ function geometryForFace(mesh: BomcMesh, face: Face): BufferGeometry {
 	}
 }
 
-function materialForFace(face: Face, snapshot: BomcSnapshot, displayState: DisplayState, doubleSided: boolean): Material {
+function materialForFace(face: Face, snapshot: BomcSnapshot, displayState: DisplayState, doubleSided: boolean, texture: MaterialTexture | null): Material {
 	const material = snapshot.graph.materials.find((candidate) => candidate.id === face.frontMaterialId);
 	if (!material) throw new AuthoringSceneError(`Face ${face.id} references a missing front material.`);
 	const alpha = material.rgba[3] / 255 * material.opacityU16 / 65535;
@@ -99,7 +124,8 @@ function materialForFace(face: Face, snapshot: BomcSnapshot, displayState: Displ
 		side: doubleSided ? DoubleSide : FrontSide,
 		polygonOffset: true,
 		polygonOffsetFactor: 1,
-		polygonOffsetUnits: 1
+		polygonOffsetUnits: 1,
+		map: texture ? textureFor(texture.key) : null
 	});
 	original.color.setRGB(material.rgba[0] / 255, material.rgba[1] / 255, material.rgba[2] / 255, SRGBColorSpace);
 	const manager = new MaterialStateManager();
@@ -110,13 +136,18 @@ function materialForFace(face: Face, snapshot: BomcSnapshot, displayState: Displ
 			// Render default backs blue-gray without changing canonical materials,
 			// adding duplicate meshes, or tinting explicitly painted legacy faces.
 			if(defaultBack)selected.userData.authoringBackFaceColor = '#9fb8c7';
+			// Painted alike on both sides: the back shows the same texture instead of a flat colour.
+			const texturedBack = selected.map !== null && face.backMaterialId === face.frontMaterialId;
 			selected.onBeforeCompile = shader => {
+				// Alpha of a built-in texture is its tint mask, not transparency (texture-art.ts).
+				shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>',
+					'#ifdef USE_MAP\nvec4 authoringTexel = texture2D(map, vMapUv);\ndiffuseColor.rgb = authoringTexel.rgb * mix(vec3(1.0), diffuseColor.rgb, authoringTexel.a);\n#endif');
 				shader.uniforms.authoringBackFaceColor = { value: backColor };
 				shader.uniforms.authoringBackFaceAlpha = { value: backAlpha };
-				shader.fragmentShader = 'uniform vec3 authoringBackFaceColor;\nuniform float authoringBackFaceAlpha;\n' + shader.fragmentShader.replace(
+				if (!texturedBack) shader.fragmentShader = 'uniform vec3 authoringBackFaceColor;\nuniform float authoringBackFaceAlpha;\n' + shader.fragmentShader.replace(
 					'#include <color_fragment>', '#include <color_fragment>\nif (!gl_FrontFacing) { diffuseColor.rgb = authoringBackFaceColor; diffuseColor.a = authoringBackFaceAlpha; }');
 			};
-			selected.customProgramCacheKey = () => 'editor-solid-front-back-v2';
+			selected.customProgramCacheKey = () => texturedBack ? 'editor-solid-textured-back-v3' : 'editor-solid-front-back-v3';
 		}
 		manager.derivedMaterials.clear();
 		manager.originalMaterials.clear();
@@ -145,6 +176,9 @@ function edgePositionsForEntity(mesh: BomcMesh, faces: readonly Face[]): number[
 	return positions;
 }
 
+/** Release a projection that was never handed to a viewport. */
+export function disposeAuthoringProjection(group: Group): void { disposeUntransferred(group); }
+
 function disposeUntransferred(group: Group): void {
 	const geometries = new Set<BufferGeometry>();
 	const materials = new Set<Material>();
@@ -159,7 +193,7 @@ function disposeUntransferred(group: Group): void {
 }
 
 /** Build a dedicated render-only projection from the acknowledged canonical snapshot. */
-function projectFlatAuthoringScene(snapshot: BomcSnapshot, displayState: DisplayState): AuthoringSceneProjection {
+function projectFlatAuthoringScene(snapshot: BomcSnapshot, displayState: DisplayState, textures: ReadonlyMap<string, MaterialTexture> = new Map(), linear = new Matrix3()): AuthoringSceneProjection {
 	const subset = validateEditableSubset(snapshot.graph);
 	if (!subset.editable) throw new AuthoringSceneError(`Canonical snapshot is outside the editable subset: ${subset.reason}`);
 	const group = new Group();
@@ -171,9 +205,10 @@ function projectFlatAuthoringScene(snapshot: BomcSnapshot, displayState: Display
 				for (const face of mesh.faces) {
 					const entity = entityForFace.get(face.id);
 					if (!entity) throw new AuthoringSceneError(`Face ${face.id} has no validated authoring entity.`);
-					const geometry = geometryForFace(mesh, face);
+					const texture = textures.get(face.frontMaterialId ?? '') ?? null;
+					const geometry = geometryForFace(mesh, face, texture, linear);
 					let material: Material;
-					try { material = materialForFace(face, snapshot, displayState, true); }
+					try { material = materialForFace(face, snapshot, displayState, true, texture); }
 				catch (error) { geometry.dispose(); throw error; }
 				try {
 					const projected = new Mesh(geometry, material);
@@ -228,7 +263,8 @@ export function projectAuthoringScene(snapshot: BomcSnapshot, displayState: Disp
 	const valid = validateAuthoringDocument(snapshot.graph);
 	if (!valid.editable) throw new AuthoringSceneError(valid.reason);
 	const group = new Group(); group.name = 'editor-authoring-content';
-	const metadata = modelMetadata(snapshot.graph);
+	const metadata = readMetadata(snapshot.graph);
+	const textures = materialTextures(snapshot.graph.documentId, metadata);
 	const bounds: ViewportBounds = { min: {x:Infinity,y:Infinity,z:Infinity}, max: {x:-Infinity,y:-Infinity,z:-Infinity} };
 	const include = (point: readonly number[], matrix: Matrix4) => {
 		const p = new Vector3(point[0],point[1],point[2]).applyMatrix4(matrix);
@@ -241,7 +277,7 @@ export function projectAuthoringScene(snapshot: BomcSnapshot, displayState: Disp
 				const unpainted=(id:string|null)=>id===null||flat.materials.some(m=>m.id===id&&isNeutralMaterial(flat,m));
 				flat={...flat,materials:[...flat.materials.filter(m=>m.id!==occurrence.materialId),snapshot.graph.materials.find(m=>m.id===occurrence.materialId)!],meshes:flat.meshes.map(mesh=>({...mesh,faces:mesh.faces.map(face=>({...face,frontMaterialId:unpainted(face.frontMaterialId)?occurrence.materialId:face.frontMaterialId,backMaterialId:unpainted(face.backMaterialId)?occurrence.materialId:face.backMaterialId}))}))};
 			}
-			const projected = projectFlatAuthoringScene({...snapshot,graph:flat},displayState);
+			const projected = projectFlatAuthoringScene({...snapshot,graph:flat},displayState,textures,new Matrix3().setFromMatrix4(occurrence.matrix));
 			projected.group.applyMatrix4(occurrence.matrix);
 			group.add(projected.group);
 			for (const mesh of flat.meshes) for (let i=0;i<mesh.positions.length;i+=3) include(mesh.positions.slice(i,i+3),occurrence.matrix);

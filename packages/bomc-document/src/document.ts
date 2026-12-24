@@ -124,6 +124,82 @@ function compareCodeUnits(left: string, right: string): number {
 	return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/**
+ * Deep-frozen rows, by object identity. A registered row can never change, so a check that
+ * already passed for that exact object need not run again. Rows that are not registered are
+ * always copied and checked in full; nothing is trusted because of its ID or its shape.
+ */
+const immutableRows = new WeakSet<object>();
+/** Immutable rows that also passed this module's shape validation (meshes: faces in canonical order). */
+const admittedRows = new WeakSet<object>();
+const meshBoundsCache = new WeakMap<Mesh, GraphBounds>();
+
+/** Deep-freeze `row` in place, register it as immutable and return the same object. */
+export function freezeRow<T extends object>(row: T): T {
+	if (immutableRows.has(row)) return row;
+	deepFreeze(row);
+	immutableRows.add(row);
+	// Faces keep their identity when an edit only replaces their mesh, so they register too.
+	const faces = (row as { faces?: unknown }).faces;
+	if (Array.isArray(faces)) for (const face of faces) if (typeof face === 'object' && face !== null) immutableRows.add(face);
+	return row;
+}
+
+/** True only for the exact objects passed through `freezeRow` (or owned by a document). */
+export function isImmutableRow(row: object): boolean {
+	return immutableRows.has(row);
+}
+
+/**
+ * Remembers which immutable faces passed a check that reads nothing but the face itself and
+ * the coordinates of its own ring vertices. A hit needs the same face object AND the same
+ * coordinates, so a face re-used in a moved or re-indexed mesh is checked again.
+ */
+export class CheckedFaces {
+	private readonly coordinates = new WeakMap<Face, readonly number[]>();
+
+	has(face: Face, positions: readonly number[]): boolean {
+		const known = this.coordinates.get(face);
+		if (!known) return false;
+		let cursor = 0;
+		const same = (ring: readonly number[]) => {
+			for (const vertex of ring) for (let axis = 0; axis < 3; axis += 1) {
+				if (!Object.is(known[cursor++], positions[vertex * 3 + axis])) return false;
+			}
+			return true;
+		};
+		return same(face.outer) && face.holes.every(same);
+	}
+
+	add(face: Face, positions: readonly number[]): void {
+		if (!immutableRows.has(face)) return;
+		const coordinates: number[] = [];
+		for (const ring of [face.outer, ...face.holes]) for (const vertex of ring) {
+			coordinates.push(positions[vertex * 3]!, positions[vertex * 3 + 1]!, positions[vertex * 3 + 2]!);
+		}
+		this.coordinates.set(face, coordinates);
+	}
+}
+const shapeCheckedFaces = new CheckedFaces();
+
+function facesInOrder(mesh: Mesh): boolean {
+	for (let index = 1; index < mesh.faces.length; index += 1) {
+		if (compareCodeUnits(mesh.faces[index - 1]!.id, mesh.faces[index]!.id) > 0) return false;
+	}
+	return true;
+}
+
+/** Own a canonical graph: freeze and register every row, then the graph itself. */
+function ownGraph(graph: BomcGraph): BomcGraph {
+	for (const rows of [graph.materials, graph.definitions, graph.meshes, graph.instances]) {
+		for (const row of rows) { freezeRow(row); admittedRows.add(row); }
+		Object.freeze(rows);
+	}
+	Object.freeze(graph);
+	immutableRows.add(graph);
+	return graph;
+}
+
 function copyFace(face: Face): Face {
 	return {
 		...face,
@@ -135,18 +211,22 @@ function copyFace(face: Face): Face {
 }
 
 function copyMaterial(material: SolidMaterial): SolidMaterial {
+	if (immutableRows.has(material)) return material;
 	return { ...material, rgba: [...material.rgba] as [number, number, number, number] };
 }
 
 function copyDefinition(definition: Definition): Definition {
+	if (immutableRows.has(definition)) return definition;
 	return { ...definition };
 }
 
 function copyMesh(mesh: Mesh): Mesh {
+	if (immutableRows.has(mesh)) return mesh;
 	return { ...mesh, positions: [...mesh.positions], faces: mesh.faces.map(copyFace) };
 }
 
 function copyInstance(instance: Instance): Instance {
+	if (immutableRows.has(instance)) return instance;
 	return { ...instance, matrix: [...instance.matrix] };
 }
 
@@ -199,7 +279,7 @@ function deepFreeze<T>(root: T): T {
 	if (typeof root === 'object' && root !== null) stack.push(root);
 	while (stack.length) {
 		const current = stack.pop()!;
-		if (seen.has(current)) continue;
+		if (seen.has(current) || immutableRows.has(current)) continue;
 		seen.add(current);
 		for (const key of Object.keys(current)) {
 			const value = (current as Record<string, unknown>)[key];
@@ -220,9 +300,18 @@ function canonicalize(graph: MutableGraph): BomcGraph {
 		rootInstanceId: rootInstance,
 		materials: graph.materials.slice().sort((a, b) => compareCodeUnits(a.id, b.id)),
 		definitions: graph.definitions.slice().sort((a, b) => a.id === rootDefinition ? -1 : b.id === rootDefinition ? 1 : compareCodeUnits(a.id, b.id)),
-		meshes: graph.meshes.slice().sort((a, b) => compareCodeUnits(a.id, b.id)).map((mesh) => ({ ...mesh, faces: mesh.faces.slice().sort((a, b) => compareCodeUnits(a.id, b.id)) })),
+		meshes: graph.meshes.slice().sort((a, b) => compareCodeUnits(a.id, b.id)).map((mesh) => facesInOrder(mesh) ? mesh : { ...mesh, faces: mesh.faces.slice().sort((a, b) => compareCodeUnits(a.id, b.id)) }),
 		instances: graph.instances.slice().sort((a, b) => a.id === rootInstance ? -1 : b.id === rootInstance ? 1 : compareCodeUnits(a.id, b.id))
 	};
+}
+
+function isAdmitted(row: unknown): boolean {
+	return typeof row === 'object' && row !== null && admittedRows.has(row);
+}
+
+/** Remember a passed shape check, but only for a row that can no longer change. */
+function admit(row: object) {
+	if (immutableRows.has(row)) admittedRows.add(row);
 }
 
 function validateRecordTable(value: unknown, path: string): readonly unknown[] {
@@ -242,6 +331,7 @@ function validateGraphShape(graph: unknown): asserts graph is BomcGraph {
 	validateRecordTable(graph.instances, 'graph.instances');
 	for (let index = 0; index < graph.materials.length; index += 1) {
 		const row = graph.materials[index];
+		if (isAdmitted(row)) continue;
 		exactKeys(row, MATERIAL_KEYS, `materials[${index}]`);
 		wellFormedString(row.id, `materials[${index}].id`, true);
 		wellFormedString(row.name, `materials[${index}].name`);
@@ -253,6 +343,7 @@ function validateGraphShape(graph: unknown): asserts graph is BomcGraph {
 	}
 	for (let index = 0; index < graph.definitions.length; index += 1) {
 		const row = graph.definitions[index];
+		if (isAdmitted(row)) continue;
 		exactKeys(row, DEFINITION_KEYS, `definitions[${index}]`);
 		wellFormedString(row.id, `definitions[${index}].id`, true);
 		wellFormedString(row.name, `definitions[${index}].name`);
@@ -261,6 +352,7 @@ function validateGraphShape(graph: unknown): asserts graph is BomcGraph {
 	}
 	for (let meshIndex = 0; meshIndex < graph.meshes.length; meshIndex += 1) {
 		const mesh = graph.meshes[meshIndex];
+		if (isAdmitted(mesh)) continue;
 		exactKeys(mesh, MESH_KEYS, `meshes[${meshIndex}]`);
 		wellFormedString(mesh.id, `meshes[${meshIndex}].id`, true);
 		wellFormedString(mesh.definitionId, `meshes[${meshIndex}].definitionId`, true);
@@ -271,9 +363,11 @@ function validateGraphShape(graph: unknown): asserts graph is BomcGraph {
 		if (mesh.faces.length === 0) invalid(`meshes[${meshIndex}] must contain at least one face`);
 		const validatedMesh = mesh as Mesh;
 		for (let faceIndex = 0; faceIndex < mesh.faces.length; faceIndex += 1) validateFace(mesh.faces[faceIndex], validatedMesh, meshIndex, faceIndex);
+		admit(mesh);
 	}
 	for (let index = 0; index < graph.instances.length; index += 1) {
 		const row = graph.instances[index];
+		if (isAdmitted(row)) continue;
 		exactKeys(row, INSTANCE_KEYS, `instances[${index}]`);
 		wellFormedString(row.id, `instances[${index}].id`, true);
 		wellFormedString(row.name, `instances[${index}].name`);
@@ -291,6 +385,7 @@ function validateGraphShape(graph: unknown): asserts graph is BomcGraph {
 }
 
 function validateFace(faceValue: unknown, mesh: Mesh, meshIndex: number, faceIndex: number) {
+	if (isAdmitted(faceValue) && shapeCheckedFaces.has(faceValue as Face, mesh.positions)) return;
 	const path = `meshes[${meshIndex}].faces[${faceIndex}]`;
 	exactKeys(faceValue, FACE_KEYS, path);
 	const face = faceValue as unknown as Face;
@@ -364,6 +459,8 @@ function validateFace(faceValue: unknown, mesh: Mesh, meshIndex: number, faceInd
 	unsigned(face.surfaceCode, 15, `${path}.surfaceCode`);
 	unsigned(face.roleCode, 23, `${path}.roleCode`);
 	nullableString(face.label, `${path}.label`);
+	admit(face);
+	shapeCheckedFaces.add(face, positions);
 }
 
 function validateReferencesAndRoot(graph: BomcGraph) {
@@ -517,6 +614,8 @@ function includeTransformedBounds(
 export function deriveGraphBounds(graph: BomcGraph): GraphBounds {
 	const meshBounds = new Map<string, GraphBounds>();
 	for (const mesh of graph.meshes) {
+		const cached = meshBoundsCache.get(mesh);
+		if (cached) { meshBounds.set(mesh.definitionId, cached); continue; }
 		const min = [Infinity, Infinity, Infinity];
 		const max = [-Infinity, -Infinity, -Infinity];
 		for (let offset = 0; offset < mesh.positions.length; offset += 3) {
@@ -525,7 +624,9 @@ export function deriveGraphBounds(graph: BomcGraph): GraphBounds {
 				max[axis] = Math.max(max[axis]!, mesh.positions[offset + axis]!);
 			}
 		}
-		meshBounds.set(mesh.definitionId, { min: min as [number, number, number], max: max as [number, number, number] });
+		const bounds: GraphBounds = { min: min as [number, number, number], max: max as [number, number, number] };
+		if (immutableRows.has(mesh)) meshBoundsCache.set(mesh, bounds);
+		meshBounds.set(mesh.definitionId, bounds);
 	}
 	const dependencies = new Map(graph.definitions.map((definition) => [definition.id, 0]));
 	const parentsByChild = new Map<string, string[]>();
@@ -641,7 +742,7 @@ export class BomcDocument {
 	private closed = false;
 
 	private constructor(graph: BomcGraph, revision: number, tokens: BomcRevisionTokens) {
-		this.graph = deepFreeze(graph);
+		this.graph = ownGraph(graph);
 		this.revisionValue = revision;
 		this.tokensValue = deepFreeze({ ...tokens });
 	}
@@ -712,7 +813,7 @@ export class BomcDocument {
 		for (const key of Object.keys(changes) as Array<keyof typeof changes>) {
 			if (changes[key]) nextTokens[key] = safeIncrement(nextTokens[key], `${key} revision`);
 		}
-		this.graph = deepFreeze(canonical);
+		this.graph = ownGraph(canonical);
 		this.revisionValue += 1;
 		this.tokensValue = deepFreeze(nextTokens);
 		this.cachedSnapshot = null;
@@ -722,7 +823,7 @@ export class BomcDocument {
 	snapshot(): BomcSnapshot {
 		this.assertOpen();
 		if (!this.cachedSnapshot) {
-			this.cachedSnapshot = deepFreeze({ graph: this.graph!, revision: this.revisionValue, tokens: { ...this.tokensValue } });
+			this.cachedSnapshot = Object.freeze({ graph: this.graph!, revision: this.revisionValue, tokens: Object.freeze({ ...this.tokensValue }) });
 		}
 		return this.cachedSnapshot;
 	}

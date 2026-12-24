@@ -103,6 +103,31 @@ function setup() {
 	};
 }
 describe('canonical modeling pointer controller', () => {
+	test('a selection box starts once the press travels, and an empty box says how to select by touch', () => {
+		const s = setup();
+		try {
+			s.controller.down(s.pointer(-1, -1));
+			expect(s.controller.boxStart(s.pointer(-1, -1))).toBeNull();
+			const start = s.pointer(-1, -1);
+			expect(s.controller.boxStart(s.pointer(2, 1))).toEqual({ x: start.clientX, y: start.clientY });
+			s.controller.up(s.pointer(2, 1));
+			expect(s.controller.state.selection).toEqual([]);
+			expect(s.controller.state.message).toContain('Drag from right to left');
+			expect(s.controller.boxStart(s.pointer(3, 2))).toBeNull();
+
+			s.controller.down(s.pointer(-1, -1));
+			s.controller.up(s.pointer(5, 4));
+			expect(s.controller.state.selection.length).toBeGreaterThan(0);
+			expect(s.controller.state.message).toBe('');
+
+			// With a selection, Move uses the press for its origin, so no box is drawn.
+			s.controller.setMode('move');
+			s.controller.down(s.pointer(0, 0));
+			expect(s.controller.boxStart(s.pointer(3, 3))).toBeNull();
+		} finally {
+			s.close();
+		}
+	});
 	test('Inset and free-ground Circle preview without mutation; replacing a checkpoint cancels their captured gesture', async()=>{
 		const s=setup();try{
 			const initial=s.doc.snapshot().graph;
