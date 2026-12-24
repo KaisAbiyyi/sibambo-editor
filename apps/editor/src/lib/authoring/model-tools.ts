@@ -17,6 +17,10 @@ import { closestAxisParameterToRay } from './axis-drag.js';
 import { curvePoints } from './curves.js';
 import { assertAffine } from './affine.js';
 
+/** A press that travels farther than this is a selection box, not a click. */
+const BOX_DRAG_PX = 5;
+const BOX_TOUCHED_NOTHING = 'The box touches nothing.';
+const BOX_HOLDS_NOTHING = 'Nothing is completely inside the box. Drag from right to left to select everything it touches.';
 export type ModelingMode = 'select' | 'erase' | 'move' | 'offset' | 'inset' | 'circle' | 'polygon' | 'arc' | 'follow-me' | 'guide' | 'guidepoint';
 export type ModelingState = {
 	mode: ModelingMode;
@@ -352,6 +356,13 @@ export class ModelingController {
 				checkpoint,
 			};
 	}
+	/** Where the box being dragged began, or null while a press is a click or belongs to another tool. */
+	boxStart(event: PointerEvent): { x: number; y: number } | null {
+		const { pointer, state } = this;
+		if (!pointer || !this.options.enabled() || !['select', 'erase', 'move'].includes(state.mode)) return null;
+		if (state.mode === 'move' && state.selection.length) return null;
+		return Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > BOX_DRAG_PX ? { x: pointer.x, y: pointer.y } : null;
+	}
 	move(event: PointerEvent) {
 		if (this.curve && this.options.enabled()) { this.previewCurve(event.clientX, event.clientY, event.altKey); return; }
 		if (this.inset && this.options.enabled()) { this.previewInset(event.clientX, event.clientY); return; }
@@ -449,7 +460,8 @@ export class ModelingController {
 			return;
 		}
 		let picked: ModelSelection[] = [];
-		if (Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 5) {
+		if ([BOX_TOUCHED_NOTHING, BOX_HOLDS_NOTHING].includes(this.state.message)) this.state.message = '';
+		if (Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > BOX_DRAG_PX) {
 			const graph = this.options.checkpoint()!.snapshot.graph,
 				viewport = this.options.viewport()!,
 				crossing = event.clientX < pointer.x;
@@ -509,6 +521,7 @@ export class ModelingController {
 					if (face && !picked.some((s) => key(s) === key(face))) picked.push(face);
 				}
 			}
+			if (!picked.length) this.state.message = crossing ? BOX_TOUCHED_NOTHING : BOX_HOLDS_NOTHING;
 		} else {
 			const selection = this.pick(event.clientX, event.clientY);
 			if (selection) picked = [selection];

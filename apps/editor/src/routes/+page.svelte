@@ -479,6 +479,7 @@
 
 	function setAuthoringTool(tool: AuthoringTool) {
 		if (!canAuthor()) return;
+		selectionBox = null;
 		modeling.setMode('select');
 		authoringTools?.setTool(tool);
 		authoringTool = tool;
@@ -822,19 +823,7 @@
 			if (admitted.provenance && loaded.encodingContract?.profile !== admitted.provenance.artifact.profile) throw new Error('BOMC encoding profile does not match the admitted provenance profile.');
 			if (request !== generation || importController.signal.aborted) return;
 			const nextSceneId = loaded.activeSceneId ?? loaded.scenes[0]?.id ?? '';
-			await waitForViewportLayout(request);
 			const { PreparedSceneViewport } = await import('@sibambo/viewport');
-			importedViewport = await PreparedSceneViewport.mount(viewportHost!, {
-				scene: loaded.preparedRuntimeScene, appearance: loaded.appearance, scenes: loaded.scenes, activeSceneId: nextSceneId,
-				clipPlanes: loaded.clipPlanes, encodingProfile: loaded.encodingContract?.profile, editorMode: false
-			});
-			pendingCandidateViewports.add(importedViewport);
-			if (request !== generation || importController.signal.aborted) { importedViewport.dispose(); pendingCandidateViewports.delete(importedViewport); return; }
-			importedViewport.setScene(loaded.scenes.find((scene) => scene.id === nextSceneId) ?? null);
-			importedViewport.setDisplayState({ faceStyle, effects: viewEffects });
-			importedViewport.setOrbitControlsEnabled(false);
-			await waitForPreparedViewportReady(importedViewport, request);
-			if (request !== generation || importController.signal.aborted) return;
 
 			let inspection: OpenResult | null = null;
 			if (!previewOnly) {
@@ -866,8 +855,7 @@
 					bindAuthoringRecovery(candidateClient);
 				modelTabTitle = authoringTitle(checkpoint); editorNotice = 'Writable BOMC · This file is inside the supported Editor planar-face topology subset.';
 				writableViewport.setOnReady(() => { if (viewport === writableViewport && request === generation) ready = true; });
-				pendingCandidateViewports.delete(writableViewport); pendingCandidateViewports.delete(importedViewport);
-				importedViewport.dispose(); importedViewport = null;
+				pendingCandidateViewports.delete(writableViewport);
 				pendingCandidateClient = null; candidateClient = null;
 				disposePreviousOwners(previous, writableViewport);
 				activeLoadSnapshot = null;
@@ -878,6 +866,20 @@
 					candidateClient = null;
 					if (pendingCandidateClient === closingCandidateClient) pendingCandidateClient = null;
 				}
+				// Mounted only once the file is known not to be writable. The import reader assumes Z-up, while a document
+				// written by this Editor is Y-up, so previewing it first showed every such model lying on its side.
+				await waitForViewportLayout(request);
+				importedViewport = await PreparedSceneViewport.mount(viewportHost!, {
+					scene: loaded.preparedRuntimeScene, appearance: loaded.appearance, scenes: loaded.scenes, activeSceneId: nextSceneId,
+					clipPlanes: loaded.clipPlanes, encodingProfile: loaded.encodingContract?.profile, editorMode: false
+				});
+				pendingCandidateViewports.add(importedViewport);
+				if (request !== generation || importController.signal.aborted) { importedViewport.dispose(); pendingCandidateViewports.delete(importedViewport); return; }
+				importedViewport.setScene(loaded.scenes.find((scene) => scene.id === nextSceneId) ?? null);
+				importedViewport.setDisplayState({ faceStyle, effects: viewEffects });
+				importedViewport.setOrbitControlsEnabled(false);
+				await waitForPreparedViewportReady(importedViewport, request);
+				if (request !== generation || importController.signal.aborted) return;
 				candidateSession = new EditorSession(file, admitted.provenance, admitted.artifactSha256, loaded.encodingContract?.profile ?? null);
 				pendingCandidateSession = candidateSession;
 				mode = 'imported'; result = loaded; session = candidateSession; editorController = previewOnly ? null : new EditorController(candidateSession.editableGeometry); builderPreviewOnly = previewOnly;
@@ -1075,6 +1077,16 @@
 	function currentFrameRect(event: PointerEvent) {
 		return (event.currentTarget as HTMLElement).getBoundingClientRect();
 	}
+	function authoringSelectionBox(event: PointerEvent): typeof selectionBox {
+		const start = modeling.boxStart(event);
+		if (!start) return null;
+		const rect = currentFrameRect(event);
+		return {
+			left: Math.min(start.x, event.clientX) - rect.left, top: Math.min(start.y, event.clientY) - rect.top,
+			width: Math.abs(event.clientX - start.x), height: Math.abs(event.clientY - start.y),
+			direction: selectionDragMode(start.x, event.clientX)
+		};
+	}
 	function isEditorCameraGesture(gesture: any) {
 		return gesture?.kind === 'camera' || gesture?.kind === 'touch-pending' || gesture?.kind === 'touch-orbit' || gesture?.kind === 'touch-pair';
 	}
@@ -1143,7 +1155,7 @@
 	}
 	function handleViewportPointerMove(event: PointerEvent) {
 		if (!viewport || busy || saveBusy || authoringOperationBusy) return;
-			if (!pointerGesture) { if (mode === 'authoring' && canAuthor()) {if(authoringTool==='select')modeling.move(event);else authoringTools?.handlePointerMove(event, false);} return; }
+			if (!pointerGesture) { if (mode === 'authoring' && canAuthor()) {if(authoringTool==='select'){modeling.move(event);selectionBox=authoringSelectionBox(event);}else authoringTools?.handlePointerMove(event, false);} return; }
 		if (event.pointerType === 'touch') activeTouchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
 		if (pointerGesture.kind === 'touch-pair' && activeTouchPoints.size >= 2) {
 			const points = [...activeTouchPoints.values()];
@@ -1191,6 +1203,7 @@
 		}
 		function handleViewportPointerUp(event: PointerEvent) {
 			if (mode === 'authoring' && !pointerGesture) {
+				selectionBox = null;
 				if (canAuthor()) {if(authoringTool==='select')modeling.up(event);else authoringTools?.handlePointerUp(event, false);}
 			try { (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId); } catch { /* capture may already be released */ }
 			return;
