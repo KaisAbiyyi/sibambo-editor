@@ -4,8 +4,8 @@
  * exact agent_call / agent_result keys, superseded stops reconnecting, loopback-only URL.
  */
 import { describe, expect, test } from 'bun:test';
-import { AgentLink, agentUrlFromDraftUrl, assertAgentUrl, RECONNECT_DELAYS_MS, type AgentLinkStatus } from '../../src/lib/agent/agent-link.js';
-import { McpHttpError } from '../../src/lib/mcp/connection.js';
+import { AgentLink, agentUrlFromDraftUrl, assertAgentUrl, RECONNECT_DELAYS_MS, type AgentLinkNetwork, type AgentLinkStatus } from '../../src/lib/agent/agent-link.js';
+import { McpHttpError, McpScopeError } from '../../src/lib/mcp/connection.js';
 import type { AgentCall, AgentReply } from '../../src/lib/agent/agent-host.js';
 
 class FakeSocket {
@@ -34,6 +34,17 @@ function setup(handle: (call: AgentCall) => Promise<AgentReply> = async (call) =
 	const tickets: { refresh: boolean }[] = [];
 	let ticketFailure: Error | null = null;
 	const handled: AgentCall[] = [];
+	let online = true;
+	let onlineHandler: (() => void) | null = null;
+	let offlineHandler: (() => void) | null = null;
+	const network: AgentLinkNetwork = {
+		isOnline: () => online,
+		subscribe: (onOnline, onOffline) => {
+			onlineHandler = onOnline;
+			offlineHandler = onOffline;
+			return () => { onlineHandler = null; offlineHandler = null; };
+		}
+	};
 	const link = new AgentLink({
 		projectId: 'local-demo', csrf: 'c'.repeat(32), url: 'ws://127.0.0.1:8765/agent',
 		host: { handle: async (call) => { handled.push(call); return handle(call); } },
@@ -45,9 +56,15 @@ function setup(handle: (call: AgentCall) => Promise<AgentReply> = async (call) =
 		} },
 		socketFactory: (url) => { const socket = new FakeSocket(url); sockets.push(socket); return socket; },
 		setTimer: (callback, ms) => { timers.push({ callback, ms }); return timers.length; },
-		clearTimer: () => undefined
+		clearTimer: () => undefined,
+		network
 	});
-	return { link, sockets, statuses, timers, tickets, handled, failTickets: (error: Error | null) => { ticketFailure = error; } };
+	return {
+		link, sockets, statuses, timers, tickets, handled,
+		failTickets: (error: Error | null) => { ticketFailure = error; },
+		goOffline: () => { online = false; offlineHandler?.(); },
+		goOnline: () => { online = true; onlineHandler?.(); }
+	};
 }
 
 describe('AgentLink', () => {
@@ -177,5 +194,95 @@ describe('AgentLink', () => {
 		await flush();
 		expect(setupResult.link.status).toMatchObject({ phase: 'error', error: 'Sesi login habis. Masuk ulang.' });
 		expect(setupResult.timers).toHaveLength(1);
+		// Online transition must stay fail-closed after 401.
+		setupResult.goOnline();
+		await flush();
+		expect(setupResult.sockets).toHaveLength(1);
+		expect(setupResult.link.status.phase).toBe('error');
+	});
+
+	test('SE-05: offline -> online transitions to reconnecting without timer churn and auto-reconnects with fresh ticket', async () => {
+		const { link, sockets, timers, tickets, handled, goOffline, goOnline } = setup();
+		await flush();
+		sockets[0]!.open();
+		expect(link.status.phase).toBe('connected');
+
+		// Simulate DevTools Offline: socket closes / network goes offline.
+		goOffline();
+		expect(link.status.phase).toBe('reconnecting');
+		expect(sockets[0]!.closed).not.toBeNull();
+		expect(timers).toHaveLength(0);
+
+		// Simulate returning Online: immediately refreshes session/ticket and reconnects.
+		goOnline();
+		await flush();
+		expect(tickets).toEqual([{ refresh: false }, { refresh: true }]);
+		expect(sockets).toHaveLength(2);
+		sockets[1]!.open();
+		expect(link.status.phase).toBe('connected');
+
+		// Subsequent agent_call succeeds without manual re-link.
+		sockets[1]!.receive(JSON.stringify({ type: 'agent_call', id: 'after-online', slot: 'other', session: 's1', tool: 'describe_scene', args: {} }));
+		await flush(); await flush();
+		expect(handled.map((c) => c.id)).toEqual(['after-online']);
+		expect(JSON.parse(sockets[1]!.sent.at(-1)!)).toEqual({ type: 'agent_result', id: 'after-online', ok: true, result: { echo: 'describe_scene' } });
+		link.dispose();
+	});
+
+	test('SE-05: remains fail-closed on 403/McpScopeError/superseded/dispose even after online event', async () => {
+		const s403 = setup();
+		await flush();
+		s403.sockets[0]!.open();
+		s403.failTickets(new McpHttpError(403, 'Forbidden'));
+		s403.sockets[0]!.drop();
+		s403.timers[0]!.callback();
+		await flush();
+		expect(s403.link.status.phase).toBe('error');
+		s403.goOnline();
+		await flush();
+		expect(s403.sockets).toHaveLength(1);
+
+		const sScope = setup();
+		await flush();
+		sScope.sockets[0]!.open();
+		sScope.failTickets(new McpScopeError());
+		sScope.sockets[0]!.drop();
+		sScope.timers[0]!.callback();
+		await flush();
+		expect(sScope.link.status.phase).toBe('error');
+		sScope.goOnline();
+		await flush();
+		expect(sScope.sockets).toHaveLength(1);
+
+		const sDisp = setup();
+		await flush();
+		sDisp.sockets[0]!.open();
+		sDisp.link.dispose();
+		sDisp.goOnline();
+		await flush();
+		expect(sDisp.sockets).toHaveLength(1);
+		expect(sDisp.link.status.phase).toBe('closed');
+	});
+
+	test('SE-05: synchronous onclose from stale socket during goOnline does not schedule duplicate reconnect or leak old socket', async () => {
+		const { link, sockets, timers, tickets, goOnline } = setup();
+		await flush();
+		const stale = sockets[0]!;
+		// Override close() to synchronously fire onclose, mimicking browser/WebSocket close during reconnect.
+		stale.close = function (code?: number, reason?: string) {
+			this.closed = { code, reason };
+			this.readyState = 3;
+			this.onclose?.({ code: code ?? 1000, reason });
+		};
+		// Trigger online while stale socket is still connecting (not OPEN/connected).
+		goOnline();
+		await flush();
+		expect(stale.closed).toEqual({ code: 1000, reason: 'reconnecting online' });
+		expect(timers).toHaveLength(0);
+		expect(tickets).toEqual([{ refresh: false }, { refresh: true }]);
+		expect(sockets).toHaveLength(2);
+		sockets[1]!.open();
+		expect(link.status.phase).toBe('connected');
+		link.dispose();
 	});
 });
