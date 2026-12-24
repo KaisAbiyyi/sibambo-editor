@@ -25,6 +25,18 @@ export type WriterLayout = Readonly<{
 }>;
 export type EncodedSection = { raw: Uint8Array; count: number };
 
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as const;
+/** Column-major (x, y, z) -> (x, -z, y): the file is +Z up, the document is +Y up. Files saved before this hold IDENTITY. */
+const WIRE_ROOT = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1] as const;
+
+function sameMatrix(left: readonly number[], right: readonly number[]) {
+	return left.every((value, index) => Object.is(value, right[index]));
+}
+
+function wireBounds({ min, max }: GraphBounds): GraphBounds {
+	return { min: [min[0], 0 - max[2], min[1]], max: [max[0], 0 - min[2], max[1]] };
+}
+
 function compare(left: string, right: string) { return left < right ? -1 : left > right ? 1 : 0; }
 
 function orderedDefinitions(graph: BomcGraph): Definition[] {
@@ -327,7 +339,7 @@ function encodeTransforms(graph: BomcGraph): EncodedSection {
 	const writer = new BinaryWriter(8 + instances.length * 96);
 	writer.writeU8(1); writer.writeU8(1); writer.writeU8(0); writer.writeU8(0);
 	writer.writeU32(instances.length); writer.writeU32(instances.length * 96);
-	for (const instance of instances) for (const index of [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]) writer.writeF64(instance.matrix[index]!);
+	for (const instance of instances) for (const index of [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]) writer.writeF64((instance.kind === 'root' ? WIRE_ROOT : instance.matrix)[index]!);
 	return { raw: writer.finish(), count: instances.length };
 }
 
@@ -409,7 +421,7 @@ export function encodeSection(type: number, snapshot: BomcSnapshot, layout: Writ
 	if (type === 241) return encodeAuthoring(snapshot, layout);
 	const meshes = orderedMeshes(graph);
 	const edgesByMesh = meshes.map(meshEdges);
-	if (type === 1) return encodeModel(snapshot, layout, deriveGraphBounds(graph), edgesByMesh);
+	if (type === 1) return encodeModel(snapshot, layout, wireBounds(deriveGraphBounds(graph)), edgesByMesh);
 	if (type === 5) {
 		const positions = blockStream(meshes.map(encodePositionBlock));
 		const topology = blockStream(meshes.map(encodeTopologyBlock));
@@ -749,6 +761,10 @@ export function decodeWebGraph(sections: ReadonlyMap<number, Uint8Array>, revisi
 		matrixIndexSlots.forEach((slot, index) => { matrix[slot] = columns[index]!; });
 		return matrix;
 	});
+	const rootRow = instanceKinds.indexOf(1);
+	const wireFrame = rootRow >= 0 && sameMatrix(matrices[rootRow]!, WIRE_ROOT);
+	if (wireFrame) matrices[rootRow] = [...IDENTITY];
+	else if (rootRow >= 0 && !sameMatrix(matrices[rootRow]!, IDENTITY)) throw new BomcDocumentError('UNSUPPORTED_FEATURE', 'Root transform is outside web-core-v1.');
 	const instances: Instance[] = instanceIds.map((id, index) => {
 		const kind = instanceKinds[index] === 1 ? 'root' : instanceKinds[index] === 2 ? 'component' : instanceKinds[index] === 3 ? 'group' : null;
 		if (!kind) throw new BomcDocumentError('UNSUPPORTED_FEATURE', `INSTANCES kind ${instanceKinds[index]} is unsupported.`);
@@ -813,7 +829,7 @@ export function decodeWebGraph(sections: ReadonlyMap<number, Uint8Array>, revisi
 	if (contractReader.readU16() !== 1 || contractReader.readU8() !== 1 || contractReader.readU8() !== 0 || contractReader.readU64() !== 0 || contractReader.readF64() !== 0 || contractReader.readF64() !== 0 || contractReader.readU64() !== 0) throw new BomcDocumentError('UNSUPPORTED_FEATURE', 'ENCODING_CONTRACT header is unsupported.');
 	for (let index = 0; index < 4; index += 1) if (contractReader.readF64() !== 0) throw new BomcDocumentError('UNSUPPORTED_FEATURE', 'ENCODING_CONTRACT errors must be zero.');
 	if (contractReader.readU8() !== 1 || contractReader.readU8() !== 1 || contractReader.readU8() !== 1 || contractReader.readU8() !== 1 || contractReader.readU32() !== 1 || contractReader.remaining !== 0) throw new BomcDocumentError('UNSUPPORTED_FEATURE', 'ENCODING_CONTRACT capabilities are unsupported.');
-	const derivedBounds = deriveGraphBounds(graph);
+	const derivedBounds = wireFrame ? wireBounds(deriveGraphBounds(graph)) : deriveGraphBounds(graph);
 	const expectedBounds = [...derivedBounds.min, ...derivedBounds.max];
 	if (modelBounds.some((value, index) => !Object.is(value, expectedBounds[index]))) throw new BomcDocumentError('INVALID_SOURCE', 'MODEL bounds disagree with the authored graph.');
 	return graph;
