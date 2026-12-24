@@ -38,6 +38,7 @@ const expectedReaders = [
 	{ id: 'benchmark', commit: '18056f98a9838355105d67783a622418b79acb8e' }
 ] as const;
 const THREE_IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const FILE_ROOT_MATRIX = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
 
 type GateStatus = 'passed' | 'failed' | 'blocked';
 type Mismatch = { path: string; expected: unknown; actual: unknown };
@@ -609,7 +610,7 @@ function compareReaderProjection(graph: BomcGraph, projection: any): Mismatch[] 
 	for (const [groupIndex, group] of (projection.groups ?? []).entries()) {
 		for (let occurrence = 0; occurrence + 16 <= group.matrices.length; occurrence += 16) {
 			const matrix = group.matrices.slice(occurrence, occurrence + 16);
-			if (!sameNumberArray(matrix, THREE_IDENTITY)) mismatches.push({ path: `groups[${groupIndex}].matrices[${occurrence / 16}]`, expected: THREE_IDENTITY, actual: matrix });
+			if (!sameNumberArray(matrix, FILE_ROOT_MATRIX)) mismatches.push({ path: `groups[${groupIndex}].matrices[${occurrence / 16}]`, expected: FILE_ROOT_MATRIX, actual: matrix });
 		}
 	}
 	return mismatches;
@@ -622,15 +623,15 @@ function expectedReaderFaces(graph: BomcGraph) {
 		for (const face of mesh.faces) {
 			const role = face.roleCode;
 			const effectiveSurface = face.surfaceCode || semanticRoleSurface(role);
-			const points = face.outer.map((vertex) => projectPoint(mesh.positions, vertex));
-			const holes = face.holes.map((ring) => ring.map((vertex) => projectPoint(mesh.positions, vertex)));
+			const points = face.outer.map((vertex) => documentPoint(mesh.positions, vertex));
+			const holes = face.holes.map((ring) => ring.map((vertex) => documentPoint(mesh.positions, vertex)));
 			const area = polygonArea(points) - holes.reduce((sum, ring) => sum + polygonArea(ring), 0);
 			if (!face.hidden && ![14, 15, 16, 17, 18].includes(role) && isAnalyticalSurface(effectiveSurface) && points.length >= 3 && area >= 0.35) {
 				output.set(globalIndex, {
 					label: face.label,
 					vertices: points,
 					holes,
-					normal: [face.normal[0], face.normal[2], -face.normal[1]].map(Math.fround)
+					normal: [face.normal[0], face.normal[1], face.normal[2]].map(Math.fround)
 				});
 			}
 			globalIndex += 1;
@@ -668,7 +669,7 @@ function compareRubyGraph(graph: BomcGraph, output: any, expectedSha256: string)
 		faces: graph.meshes.reduce((sum, mesh) => sum + mesh.faces.length, 0),
 		definitions: graph.definitions.length,
 		instances: graph.instances.length,
-		transforms: new Set(graph.instances.map((instance) => numberArrayKey(instance.matrix))).size,
+		transforms: new Set(graph.instances.map((instance) => numberArrayKey(fileMatrix(instance)))).size,
 		edges: visualEdgeCount(graph)
 	};
 	for (const [key, value] of Object.entries(expectedCounts)) addMismatch(mismatches, `counts.${key}`, value, output.counts?.[key]);
@@ -714,7 +715,7 @@ function compareRubyGraph(graph: BomcGraph, output: any, expectedSha256: string)
 	const expectedInstances = graph.instances.map((row) => ({
 		id: row.id, name: row.name, kind: row.kind, owner: row.ownerDefinitionId, definition: row.definitionId,
 		material: row.materialId, visible: row.visible, role: row.roleCode, label: row.label,
-		matrix_f64le: row.matrix.map(numberF64LE)
+		matrix_f64le: fileMatrix(row).map(numberF64LE)
 	}));
 	const actualInstances = (output.instances ?? []).map((row: any) => ({
 		id: row.id, name: row.name, kind: row.kind, owner: row.owner, definition: row.definition,
@@ -728,6 +729,10 @@ function compareRubyGraph(graph: BomcGraph, output: any, expectedSha256: string)
 	addMismatch(mismatches, 'authoring.ids.faces', graph.meshes.flatMap((mesh) => mesh.faces.map((face) => face.id)), ids.faces);
 	addMismatch(mismatches, 'authoring.ids.instances', graph.instances.map((row) => row.id), ids.instances);
 	return mismatches;
+}
+
+function fileMatrix(instance: BomcGraph['instances'][number]) {
+	return instance.kind === 'root' ? FILE_ROOT_MATRIX : instance.matrix;
 }
 
 function visualEdgeCount(graph: BomcGraph) {
@@ -748,6 +753,10 @@ function visualEdgeCount(graph: BomcGraph) {
 
 function projectPoint(positions: readonly number[], vertex: number) {
 	return [Math.fround(positions[vertex * 3]!), Math.fround(positions[vertex * 3 + 2]!), Math.fround(-positions[vertex * 3 + 1]!)];
+}
+
+function documentPoint(positions: readonly number[], vertex: number) {
+	return [Math.fround(positions[vertex * 3]!), Math.fround(positions[vertex * 3 + 1]!), Math.fround(positions[vertex * 3 + 2]!)];
 }
 
 function polygonArea(points: readonly number[][]) {

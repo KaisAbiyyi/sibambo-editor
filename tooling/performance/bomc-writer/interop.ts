@@ -19,6 +19,7 @@ const editorRoot = path.resolve(harnessRoot, '../../..');
 const workspaceRoot = path.resolve(editorRoot, '..');
 const rubyPath = 'C:/Ruby25-x64/bin/ruby.exe';
 const oraclePath = path.join(harnessRoot, 'oracle.rb');
+const FILE_ROOT_MATRIX = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
 const fixtureFactories: ReadonlyArray<[string, () => BomcGraph]> = [
 	['empty', createEmptyGraph], ['precision', createPrecisionGraph], ['origin', createOriginGraph], ['hole', createHoleGraph],
 	['concave', createConcaveGraph], ['extrusion-positive', createExtrusionPositiveGraph], ['extrusion-negative', createExtrusionNegativeGraph],
@@ -88,7 +89,7 @@ function expectedOracle(graphValue: BomcGraph, revision: number) {
 			format: { name: 'BOMC', version: '1.2', profile: 'production' },
 			source: { file_name: null, model_name: graph.name },
 			coordinate_system: { units: 'm', handedness: 'right', up_axis: '+Z' },
-			bounds: (() => { const bounds = deriveGraphBounds(graph); return { min: [...bounds.min], max: [...bounds.max] }; })(),
+			bounds: (() => { const { min, max } = deriveGraphBounds(graph); return { min: [min[0], 0 - max[2], min[1]], max: [max[0], 0 - min[2], max[1]] }; })(),
 			authoring: {
 				schema: 1, revision, document_id: graph.documentId,
 				counts: [materials.length, definitions.length, meshes.length, faces.length, instances.length],
@@ -115,7 +116,7 @@ function expectedOracle(graphValue: BomcGraph, revision: number) {
 			instances: instances.map((item) => ({
 				id: item.id, name: item.name, kind: item.kind, owner: item.ownerDefinitionId,
 				definition: item.definitionId, material: item.materialId, visible: item.visible,
-				role: item.roleCode, label: item.label, matrix_f64le: f64HexValues(item.matrix)
+				role: item.roleCode, label: item.label, matrix_f64le: f64HexValues(item.kind === 'root' ? FILE_ROOT_MATRIX : item.matrix)
 			}))
 		};
 		return projection;
